@@ -64,7 +64,7 @@
             background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
             border-bottom: 2px solid var(--accent); box-shadow: var(--shadow); }
   #banner .logo { justify-self: start; display: flex; align-items: center; color: var(--fg); text-decoration: none; }
-  #logoImg { height: 44px; width: auto; display: block; }
+  #logoImg { height: 54px; width: auto; max-width: 100%; display: block; }
   #logoFallback { display: none; align-items: center; gap: 10px; }
   #logoFallback .wordmark { font: 600 10px/1.3 system-ui, sans-serif; }
   .search { position: relative; }
@@ -76,6 +76,13 @@
   .credits { justify-self: end; text-align: right; font-size: 11px; line-height: 1.3; color: var(--muted); white-space: nowrap; }
   .cesium-viewer-toolbar, .cesium-viewer-fullscreenContainer { top: 72px !important; }
 
+  /* the whole tool panel can be condensed by clicking its title */
+  .panel:not(.info-panel) > h1 { cursor: pointer; display: flex; align-items: center; gap: 8px; user-select: none; }
+  .panel:not(.info-panel) > h1::before { content: "\25BE"; color: var(--accent); }
+  .panel.collapsed > h1::before { content: "\25B8"; }
+  .panel.collapsed > :not(h1) { display: none; }
+  .panel.collapsed { width: auto; }
+
   /* navigation bar */
   #nav { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 4px;
          padding: 5px 8px; border-radius: 24px; background: color-mix(in srgb, var(--bg) 88%, transparent); box-shadow: var(--shadow); }
@@ -84,7 +91,7 @@
   #nav button.wide { width: auto; padding: 0 12px; border-radius: 17px; font-size: 12px; }
   #nav .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
   #navNeedle { transform-origin: 12px 12px; }
-  @media (max-width: 800px) { #banner { grid-template-columns: auto 1fr; } .credits, #logoFallback .wordmark { display: none; } }
+  @media (max-width: 800px) { #banner { grid-template-columns: auto 1fr; } .credits, #logoFallback .wordmark { display: none; } #logoImg { height: 42px; max-width: 55vw; } }
   @media (max-width: 600px) { #nav { transform: translateX(-50%) scale(.9); } }
   .slider { margin: 8px 0 0; font-size: 12px; } .slider input { width: 100%; }
   .info-panel { left: auto; right: 12px; top: 112px; width: 310px; max-height: calc(100% - 190px); }
@@ -92,13 +99,14 @@
   .info-panel h1 button { padding: 0 8px; line-height: 1.4; }
   .info-panel[hidden], button[hidden] { display: none; }
   #info button { margin-top: 8px; }
+  #info td { white-space: pre-line; }
   #searchBox { width: 100%; box-sizing: border-box; font: inherit; color: var(--fg); background: var(--bg);
                border: 1px solid var(--line); border-radius: 3px; padding: 8px 38px 8px 12px; }
   #searchResults button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
                           border-radius: 0; padding: 6px 4px; font-size: 13px; }
   #searchResults button:hover { background: var(--line); }
   #searchResults .hint { margin: 4px 0 0; }
-  @media (max-width: 600px) { .info-panel { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-height: 40%; } }
+  @media (max-width: 600px) { .info-panel { top: auto; bottom: 88px; left: 12px; right: 12px; width: auto; max-height: 38%; } }
   @media (max-width: 600px) { .panel { width: calc(100% - 24px); max-height: 45%; } }
 </style>
 </head>
@@ -144,7 +152,7 @@
     <label><input type="checkbox" id="chkTerrain" checked> Terrain</label>
     <label><input type="checkbox" id="chkBuildings" checked> Buildings (swissBUILDINGS3D)</label>
     <label><input type="checkbox" id="chkBridges" checked> Bridges and cableways (swissTLM3D)</label>
-    <label><input type="checkbox" id="chkVegetation" checked> Vegetation</label>
+    <label><input type="checkbox" id="chkVegetation"> Vegetation</label>
     <label><input type="checkbox" id="chkNames" checked> Place names (swissNAMES3D)</label>
   </details>
 
@@ -463,11 +471,19 @@ async function addTileset(key, url, label) {
   await waitUntil(() => tilesets.buildings && tilesets.buildings.tilesLoaded, 10000);
   await addTileset("bridges", CONFIG.bridges, "bridges");
   await waitUntil(() => tilesets.bridges && tilesets.bridges.tilesLoaded, 8000);
-  await addTileset("vegetation", CONFIG.vegetation, "vegetation");
-  await waitUntil(() => tilesets.vegetation && tilesets.vegetation.tilesLoaded, 8000);
+  if (chkVegetation.checked) {
+    await addTileset("vegetation", CONFIG.vegetation, "vegetation");
+    await waitUntil(() => tilesets.vegetation && tilesets.vegetation.tilesLoaded, 8000);
+  }
   await addTileset("names", CONFIG.names, "place names");
   if (/^Loading/.test(statusEl.textContent)) setStatus("");
 })();
+let vegLoading = false;                      // vegetation is loaded the first time it is switched on
+chkVegetation.addEventListener("change", () => {
+  if (!chkVegetation.checked || tilesets.vegetation || vegLoading) return;
+  vegLoading = true;
+  addTileset("vegetation", CONFIG.vegetation, "vegetation").then(() => { if (/^Loading/.test(statusEl.textContent)) setStatus(""); });
+});
 
 // ---------- Live weather: MeteoSwiss SwissMetNet stations ----------
 const WX = {
@@ -603,18 +619,18 @@ const rainImg = makeImage(4, 64, (g) => {
   g.fillStyle = gr; g.fillRect(1, 0, 2, 64);
 });
 const FX = {
-  rain: { n: 3500, image: rainImg, fall: 25, alpha: 0.85 },
-  snow: { n: 3000, image: snowImg, fall: 5, alpha: 0.95 }
+  rain: { n: 6000, image: rainImg, fall: 25, alpha: 0.9 },
+  snow: { n: 5500, image: snowImg, fall: 5, alpha: 0.95 }
 };
-const FX_HALF = 60, FX_TOP = 60, FX_BOTTOM = -25;     // box size in metres around the camera
+const FX_HALF = 50, FX_TOP = 60, FX_BOTTOM = -25;     // box size in metres around the camera
 const rnd = (a, b) => a + Math.random() * (b - a);
 function makePool(kind) {
   const c = FX[kind], coll = new Cesium.BillboardCollection({ scene }), items = [];
   for (let i = 0; i < c.n; i++) {
-    const size = rnd(4, 9);
+    const size = rnd(5, 11);
     const b = coll.add({
       image: c.image, show: false, position: Cesium.Cartesian3.ZERO,
-      width: kind === "snow" ? size : 3, height: kind === "snow" ? size : 34,
+      width: kind === "snow" ? size : 4, height: kind === "snow" ? size : 40,
       color: Cesium.Color.WHITE.withAlpha(c.alpha)
     });
     items.push({ b, x: rnd(-FX_HALF, FX_HALF), y: rnd(-FX_HALF, FX_HALF), z: rnd(FX_BOTTOM, FX_TOP), k: rnd(0.8, 1.2) });
@@ -681,7 +697,7 @@ function fxTick() {
     else if (!(near.precip > 0)) msg = near.name + " (" + near.dist.toFixed(0) + " km): no precipitation.";
     else {
       kind = near.temp < 1.5 ? "snow" : "rain";
-      inten = clamp01(0.15 + near.precip / 2.5);
+      inten = clamp01(0.3 + near.precip / 1.5);
       msg = near.name + " (" + near.dist.toFixed(0) + " km): " + near.precip + " mm/10 min, " + near.temp + " °C → " + kind;
     }
   } else if (fxSel.value === "rain" || fxSel.value === "snow") {
@@ -1123,6 +1139,21 @@ scene.postRender.addEventListener(() => {
   navNeedle.style.transform = "rotate(" + (-h) + "rad)";
 });
 
+// ---------- Tool panel: click the title to condense it (condensed by default on small screens) ----------
+const mainPanel = document.querySelector(".panel:not(.info-panel)");
+const panelTitle = mainPanel.querySelector("h1");
+function setPanelCollapsed(c) {
+  mainPanel.classList.toggle("collapsed", c);
+  panelTitle.setAttribute("aria-expanded", String(!c));
+}
+panelTitle.setAttribute("role", "button");
+panelTitle.tabIndex = 0;
+panelTitle.addEventListener("click", () => setPanelCollapsed(!mainPanel.classList.contains("collapsed")));
+panelTitle.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPanelCollapsed(!mainPanel.classList.contains("collapsed")); }
+});
+setPanelCollapsed(window.matchMedia("(max-width: 800px)").matches);
+
 // ---------- Start camera ----------
 const s = CONFIG.start;
 viewer.camera.setView({
@@ -1194,8 +1225,54 @@ function addRow(k, v) {
   const a = document.createElement("td"); a.textContent = k;
   const b = document.createElement("td"); b.textContent = typeof v === "object" ? JSON.stringify(v) : String(v);
   tr.append(a, b); infoTable.append(tr);
+  return b;
 }
 const metres = (v) => { const n = parseFloat(v); return isFinite(n) ? (Math.round(n * 10) / 10) + " m" : v; };
+// Address and status from the Federal Register of Buildings and Dwellings (GWR, FSO), looked up by EGID
+const GWR_STATUS = {
+  1001: "Projected (projektiert)", 1002: "Approved (bewilligt)", 1003: "Under construction (im Bau)", 1004: "Existing (bestehend)",
+  1005: "Not usable (nicht nutzbar)", 1007: "Demolished (abgebrochen)", 1008: "Not realised (nicht realisiert)"
+};
+const gwrCache = new Map();
+function loadGwr(egid) {
+  if (!gwrCache.has(egid)) {
+    const url = "https://api3.geo.admin.ch/rest/services/ech/MapServer/find?layer=ch.bfs.gebaeude_wohnungs_register&searchText=" +
+      encodeURIComponent(egid) + "&searchField=egid&contains=false&returnGeometry=false";
+    gwrCache.set(egid, fetch(url)
+      .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then((d) => d.results || [])
+      .catch((e) => { gwrCache.delete(egid); throw e; }));
+  }
+  return gwrCache.get(egid);
+}
+function fillGwr(f, egidValue) {
+  const egid = String(egidValue === undefined || egidValue === null ? "" : egidValue).trim();
+  if (!/^\d+$/.test(egid)) {
+    addRow("Address (GWR)", "Not available: this building has no EGID");
+    return;
+  }
+  const addr = addRow("Address (GWR)", "Loading…"), status = addRow("Building status (GWR)", "Loading…");
+  loadGwr(egid).then((results) => {
+    if (current !== f) return;                                 // another object was selected meanwhile
+    const attrs = results.map((r) => r.attributes || {});
+    if (!attrs.length) { addr.textContent = "No GWR entry found for EGID " + egid; status.textContent = "-"; return; }
+    const lines = [];
+    attrs.forEach((a) => {
+      const street = Array.isArray(a.strname_deinr) ? a.strname_deinr.join(", ") : a.strname_deinr;
+      const zip = a.plz_plz6 ? String(a.plz_plz6).split("/")[0] : a.plz4;
+      const place = [zip, a.plzname || a.ggdename].filter(Boolean).join(" ");
+      const line = [street, place].filter(Boolean).join(", ");
+      if (line && !lines.includes(line)) lines.push(line);
+    });
+    addr.textContent = lines.length ? lines.slice(0, 8).join("\n") + (lines.length > 8 ? "\n…" : "") : "No address in the register";
+    const st = attrs.map((a) => a.gstat).find((v) => v !== undefined && v !== null && v !== "");
+    status.textContent = st === undefined ? "Not provided by the service" : (GWR_STATUS[st] || "Code " + st);
+  }).catch((e) => {
+    console.error(e);
+    addr.textContent = "Not available (" + (e.message || e) + ")"; status.textContent = "-";
+  });
+}
+
 function renderInfo() {
   infoTable.replaceChildren();
   const f = current;
@@ -1218,17 +1295,21 @@ function renderInfo() {
   const isBuilding = f.tileset === tilesets.buildings;
   btnAll.hidden = !isBuilding;
   infoTitle.textContent = layerTitle(f.tileset);
-  if (isBuilding && !showAll) {                              // a few key attributes only
+  if (isBuilding) {
     const get = (re) => { const id = ids.find((i) => re.test(i)); return id === undefined ? undefined : f.getProperty(id); };
-    const rows = [
-      ["EGID", get(/^egid$/i)],
-      ["Building height", metres(get(/^(gesamthoehe|gebaeudehoehe|building_?height|height)$/i))],
-      ["Max roof height", metres(get(/^(dach_max|dachmax|roof_?max\w*|max_?roof\w*)$/i))],
-      ["Type (Objektart)", get(/^objektart$/i)]
-    ].filter(([, v]) => v !== undefined && v !== null && v !== "");
-    if (rows.length) { rows.forEach(([k, v]) => addRow(k, v)); btnAll.textContent = "Show all attributes"; return; }
+    const egid = get(/^egid$/i);
+    if (!showAll) {                                           // a few key attributes only
+      const rows = [
+        ["EGID", egid],
+        ["Building height", metres(get(/^(gesamthoehe|gebaeudehoehe|building_?height|height)$/i))],
+        ["Max roof height", metres(get(/^(dach_max|dachmax|roof_?max\w*|max_?roof\w*)$/i))],
+        ["Type (Objektart)", get(/^objektart$/i)]
+      ].filter(([, v]) => v !== undefined && v !== null && v !== "");
+      if (rows.length) { rows.forEach(([k, v]) => addRow(k, v)); fillGwr(f, egid); btnAll.textContent = "Show all attributes"; return; }
+    }
+    fillGwr(f, egid);                                         // address and status first, then all attributes
   }
-  ids.forEach((id) => addRow(id, f.getProperty(id)));        // everything (other layers, or if the key names are not found)
+  ids.forEach((id) => addRow(id, f.getProperty(id)));        // everything (other layers, or the full list for buildings)
   btnAll.textContent = "Show key attributes";
 }
 function showFeature(feature) {
