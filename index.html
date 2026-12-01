@@ -100,6 +100,10 @@
   .info-panel.behind { display: none !important; }
   #measureResult { white-space: pre-line; }
 
+  .layer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .layer-row label { flex: 1; }
+  button.mini { padding: 0 8px; font-size: 16px; line-height: 1.5; }
+
   /* navigation bar */
   #nav { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 4px;
          padding: 5px 8px; border-radius: 24px; background: color-mix(in srgb, var(--bg) 88%, transparent); box-shadow: var(--shadow); }
@@ -172,6 +176,10 @@
     <label><input type="checkbox" id="chkVegetation"> Vegetation</label>
     <label><input type="checkbox" id="chkNames" checked> Place names (swissNAMES3D)</label>
     <label><input type="checkbox" id="chkHiking"> Hiking trails, 2D (swissTLM3D)</label>
+    <div class="layer-row">
+      <label><input type="checkbox" id="chkDsm"> DSM Mesh (demo)</label>
+      <button class="mini" id="btnDsmZoom" title="Zoom to the DSM mesh (local coverage)" aria-label="Zoom to the DSM mesh">&#8982;</button>
+    </div>
   </details>
 
   <details class="cat">
@@ -293,6 +301,7 @@ const CONFIG = {
   vegetation: "https://3d.geo.admin.ch/ch.swisstopo.vegetation.3d/v1/tileset.json",
   bridges: "https://3d.geo.admin.ch/ch.swisstopo.swisstlm3d.3d/v1/tileset.json",      // bridges, cableways and other structures
   names: "https://3d.geo.admin.ch/ch.swisstopo.swissnames3d.3d/v2/tileset.json",      // place name labels (3D Tiles 1.1)
+  dsm: "https://test-s3-bucket.cesium.fsdi.admin.ch/3D_Viewer_min/data/DSM_Mesh/Fribourg_reproj/tileset.json",   // demo mesh, local coverage
   imagery: {
     aerial: "https://wmts20.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/current/4326/{z}/{x}/{y}.jpeg",
     map: "https://wmts10.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-karte-farbe.3d/default/current/4326/{z}/{x}/{y}.jpeg"
@@ -402,7 +411,7 @@ let cfg = { ...PRESETS.default };
 // Allow more parallel requests to the swisstopo 3D server (assumes HTTP/2)
 Cesium.RequestScheduler.requestsByServer["3d.geo.admin.ch:443"] = 18;
 
-const tilesets = { buildings: null, vegetation: null, bridges: null, names: null };
+const tilesets = { buildings: null, vegetation: null, bridges: null, names: null, dsm: null };
 const nameLabels = new Cesium.LabelCollection({ scene });   // swissNAMES3D labels drawn by us from the tiles' metadata
 scene.primitives.add(nameLabels);
 const nameByKey = new Map(), tileKeys = new Map(), seenNameTiles = new WeakSet();
@@ -410,6 +419,7 @@ let namesStyled = false, namesDiag = false;
 const chkTerrain = document.getElementById("chkTerrain");
 const chkBuildings = document.getElementById("chkBuildings");
 const chkVegetation = document.getElementById("chkVegetation");
+const chkDsm = document.getElementById("chkDsm");
 const chkBridges = document.getElementById("chkBridges");
 const chkNames = document.getElementById("chkNames");
 
@@ -425,6 +435,7 @@ function updateVisibility() {
   if (tilesets.bridges) tilesets.bridges.show = chkBridges.checked;
   if (tilesets.names) tilesets.names.show = chkNames.checked;
   nameLabels.show = chkNames.checked;
+  if (tilesets.dsm) tilesets.dsm.show = chkDsm.checked;
   if (tilesets.vegetation) tilesets.vegetation.show = chkVegetation.checked && (cfg.vegMax >= 20000 || h < cfg.vegMax);
   scene.requestRender();
 }
@@ -438,6 +449,7 @@ function applySettings() {
 }
 chkBuildings.addEventListener("change", updateVisibility);
 chkVegetation.addEventListener("change", updateVisibility);
+chkDsm.addEventListener("change", updateVisibility);
 chkBridges.addEventListener("change", updateVisibility);
 chkNames.addEventListener("change", updateVisibility);
 viewer.camera.percentageChanged = 0.05;
@@ -542,6 +554,33 @@ chkVegetation.addEventListener("change", () => {
   if (!chkVegetation.checked || tilesets.vegetation || vegLoading) return;
   vegLoading = true;
   addTileset("vegetation", CONFIG.vegetation, "vegetation").then(() => { if (/^Loading/.test(statusEl.textContent)) setStatus(""); });
+});
+
+// DSM mesh (demo): downloaded the first time it is switched on; the button next to it flies there
+let dsmLoading = null;
+function loadDsm() {
+  if (tilesets.dsm) return Promise.resolve(tilesets.dsm);
+  if (!dsmLoading) {
+    dsmLoading = addTileset("dsm", CONFIG.dsm, "DSM mesh").then(() => {
+      dsmLoading = null;
+      if (/^Loading/.test(statusEl.textContent)) setStatus("");
+      return tilesets.dsm;
+    });
+  }
+  return dsmLoading;
+}
+chkDsm.addEventListener("change", () => { if (chkDsm.checked) loadDsm(); });
+document.getElementById("btnDsmZoom").addEventListener("click", async () => {
+  chkDsm.checked = true;
+  const ts = await loadDsm();
+  if (!ts) return;                                   // loading failed: the status box shows why
+  updateVisibility();
+  const bs = ts.boundingSphere, done = () => { RM.nav--; updateRenderMode(); };
+  RM.nav++; updateRenderMode();
+  viewer.camera.flyToBoundingSphere(bs, {
+    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-35), Math.max(bs.radius * 2.2, 150)),
+    duration: 2.5, complete: done, cancel: done
+  });
 });
 
 // ---------- Live weather: MeteoSwiss SwissMetNet stations ----------
@@ -1347,7 +1386,7 @@ function layerTitle(ts) {
   return "Object";
 }
 // Only these objects can be selected: weather stations, name labels, and features of the building/vegetation/bridge layers.
-const isSelectable = (p) => !!p && ((p.id && (p.id.wx || p.id.nameRows)) || (p instanceof Cesium.Cesium3DTileFeature && p.tileset !== tilesets.names));
+const isSelectable = (p) => !!p && ((p.id && (p.id.wx || p.id.nameRows)) || (p instanceof Cesium.Cesium3DTileFeature && p.tileset !== tilesets.names && p.tileset !== tilesets.dsm));
 function pickObject(pos) {
   pickNote = "";
   const p = scene.pick(pos);
