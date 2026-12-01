@@ -94,6 +94,7 @@
   .tool-pop { position: absolute; right: calc(100% + 10px); top: 0; width: 260px; max-width: calc(100vw - 90px); box-sizing: border-box;
               background: var(--bg); border-top: 3px solid var(--accent); border-radius: 4px; box-shadow: var(--shadow); padding: 10px 12px; }
   .tool-pop[hidden] { display: none; }
+  #popX3 { width: 300px; }
   .tool-pop h3 { margin: 0 0 8px; font-size: 14px; }
   .tool-pop label { justify-content: space-between; }
   .tool-pop button { margin-top: 6px; }
@@ -273,6 +274,39 @@
       <label><input type="checkbox" id="expCredit" checked> Add credit line</label>
       <button id="btnExport">Save image</button>
       <p class="hint">Higher resolution gives sharper edges and labels, but no extra detail in textures or 3D models. Panels and buttons are not included.</p>
+    </div>
+  </div>
+  <div class="tool">
+    <button id="toolX3" title="Export 3D data of an area" aria-label="Export 3D data of an area" aria-expanded="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+    </button>
+    <div class="tool-pop" id="popX3" hidden>
+      <h3>Export 3D data</h3>
+      <button id="btnAreaDraw">Draw area</button>
+      <button id="btnAreaClear">Clear</button>
+      <p class="hint" id="areaInfo"></p>
+      <label><input type="checkbox" id="x3Terrain" checked> Terrain with image</label>
+      <label><input type="checkbox" id="x3Bld" checked> Buildings (swissBUILDINGS3D)</label>
+      <label><input type="checkbox" id="x3Brg"> Bridges and structures (swissTLM3D)</label>
+      <label>Terrain grid
+        <select id="x3Grid"><option value="10">10 m</option><option value="5" selected>5 m</option><option value="2">2 m</option><option value="1">1 m</option></select>
+      </label>
+      <label>Image resolution
+        <select id="x3Tex"><option value="2">2 m per pixel</option><option value="1">1 m per pixel</option><option value="0.5" selected>about 0.5 m (best)</option></select>
+      </label>
+      <label><input type="checkbox" id="x3Glb" checked> glTF (.glb)</label>
+      <label><input type="checkbox" id="x3Obj" checked> OBJ, one file per content</label>
+      <label><input type="checkbox" id="x3ObjOne"> OBJ, single file (model.obj)</label>
+      <label>Coordinates
+        <select id="x3Coord"><option value="abs" selected>LV95 (absolute)</option><option value="local">Local origin (area centre)</option></select>
+      </label>
+      <label>OBJ up axis
+        <select id="x3Up"><option value="z" selected>Z up (GIS, CAD)</option><option value="y">Y up (3D viewers)</option></select>
+      </label>
+      <p class="hint" id="x3Img"></p>
+      <p class="hint" id="x3Est"></p>
+      <button id="btnX3Export">Export</button>
+      <p class="hint" id="x3Status"></p>
     </div>
   </div>
 </div>
@@ -1260,13 +1294,14 @@ setPanelCollapsed(window.matchMedia("(max-width: 800px)").matches);
 
 // ---------- Tool column: home, measure, export ----------
 const $ = (id) => document.getElementById(id);
-const POPS = [["toolMeasure", "popMeasure"], ["toolExport", "popExport"]];
+const POPS = [["toolMeasure", "popMeasure"], ["toolExport", "popExport"], ["toolX3", "popX3"]];
 function closePops(except) {                                  // the right-hand slot shows one thing at a time
   POPS.forEach(([b, p]) => {
     if (p === except) return;
     $(p).hidden = true; $(b).setAttribute("aria-expanded", "false"); $(b).classList.remove("on");
   });
   if (except !== "popMeasure" && measuring) setMeasuring(false);
+  if (except !== "popX3" && areaDrawing) cancelAreaDrawing();
   infoPanel.classList.toggle("behind", !!except);
 }
 function togglePop(b, p) {
@@ -1274,6 +1309,7 @@ function togglePop(b, p) {
   closePops(open ? p : null);
   $(p).hidden = !open; $(b).setAttribute("aria-expanded", String(open)); $(b).classList.toggle("on", open);
   if (open && p === "popExport") refreshExportOptions();
+  if (open && p === "popX3") x3Update();
 }
 POPS.forEach(([b, p]) => $(b).addEventListener("click", () => togglePop(b, p)));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(null); });
@@ -1597,6 +1633,7 @@ function pickPoint(screenPos) {
   return scene.pickPositionSupported ? scene.pickPosition(screenPos) : viewer.camera.pickEllipsoid(screenPos, scene.globe.ellipsoid);
 }
 handler.setInputAction((click) => {
+  if (areaDrawing) { areaDrawing.click(click.position); return; }
   if (measuring) {
     const p = pickPoint(click.position);
     if (!Cesium.defined(p)) return;
@@ -1626,6 +1663,7 @@ handler.setInputAction((click) => {
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
 handler.setInputAction((move) => {
+  if (areaDrawing) { areaDrawing.move(move.endPosition); return; }
   if (!measuring) { hoverAt(move.endPosition); return; }
   if (!points.length) return;
   const p = pickPoint(move.endPosition);
@@ -1640,6 +1678,768 @@ handler.setInputAction(() => {
   setMeasuring(false);
   resultEl.textContent = measureText(points);
 }, Cesium.ScreenSpaceEventType.RIGHT_CLICK);
+
+// ---------- Export 3D data: terrain with aerial imagery as glTF and OBJ ----------
+const X3 = {
+  maxArea: 1.0e6, maxVertices: 1.2e6, maxTexture: 4096,
+  proj4: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js",
+  jszip: "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"
+};
+const x3Grid = $("x3Grid"), x3Tex = $("x3Tex"), x3Glb = $("x3Glb"), x3Obj = $("x3Obj"), x3Coord = $("x3Coord"), x3Up = $("x3Up");
+const areaInfo = $("areaInfo"), x3Est = $("x3Est"), x3Status = $("x3Status"), x3Img = $("x3Img");
+const x3ObjOne = $("x3ObjOne"), x3Terrain = $("x3Terrain"), x3Bld = $("x3Bld"), x3Brg = $("x3Brg");
+const btnAreaDraw = $("btnAreaDraw"), btnAreaClear = $("btnAreaClear"), btnX3Export = $("btnX3Export");
+let x3Area = null, areaDrawing = null, areaEntity = null, areaPositions = [], x3LibsPromise = null, x3Conv = null;
+
+function loadScript(url) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = url; el.onload = resolve; el.onerror = () => reject(new Error("could not load " + url));
+    document.head.append(el);
+  });
+}
+// WGS84 <-> LV95 with swisstopo's published approximate formulas (about 1 m); no library needed
+const X3C = {
+  toLv95: { forward([lon, lat]) {
+    const p = (lat * 3600 - 169028.66) / 10000, l = (lon * 3600 - 26782.5) / 10000;
+    return [2600072.37 + 211455.93 * l - 10938.51 * l * p - 0.36 * l * p * p - 44.54 * l * l * l,
+            1200147.07 + 308807.95 * p + 3745.25 * l * l + 76.63 * p * p - 194.56 * l * l * p + 119.79 * p * p * p];
+  } },
+  toWgs: { forward([E, N]) {
+    const y = (E - 2600000) / 1e6, x = (N - 1200000) / 1e6;
+    const l = 2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x - 0.0436 * y * y * y;
+    const p = 16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x - 0.0447 * y * y * x - 0.0140 * x * x * x;
+    return [l * 100 / 36, p * 100 / 36];
+  } }
+};
+x3Conv = X3C;
+function x3Libs() {                                    // only JSZip is loaded from a CDN, the first time it is needed
+  if (!x3LibsPromise) {
+    x3LibsPromise = (typeof JSZip === "undefined" ? loadScript(X3.jszip) : Promise.resolve())
+      .catch((e) => { x3LibsPromise = null; throw e; });
+  }
+  return x3LibsPromise;
+}
+
+// ----- drawing the area (a rectangle aligned with the LV95 grid) -----
+const bboxOf = (p, q) => ({ e0: Math.min(p[0], q[0]), n0: Math.min(p[1], q[1]), e1: Math.max(p[0], q[0]), n1: Math.max(p[1], q[1]) });
+function areaCorners(a) {
+  return [[a.e0, a.n0], [a.e1, a.n0], [a.e1, a.n1], [a.e0, a.n1], [a.e0, a.n0]].map(([e, n]) => {
+    const [lon, lat] = x3Conv.toWgs.forward([e, n]);
+    return Cesium.Cartesian3.fromDegrees(lon, lat, 0);
+  });
+}
+function ensureAreaEntity() {
+  if (areaEntity) return;
+  areaEntity = viewer.entities.add({ polyline: {
+    positions: new Cesium.CallbackProperty(() => areaPositions, false), width: 3,
+    material: Cesium.Color.fromCssColorString("#d8232a"), clampToGround: true
+  } });
+}
+function clearArea() {
+  x3Area = null; areaPositions = [];
+  if (areaEntity) { viewer.entities.remove(areaEntity); areaEntity = null; }
+  scene.requestRender();
+}
+function pickLV95(pos) {                               // ground point under the mouse, as LV95 [E, N]; null if nothing was hit
+  let p;
+  try { p = scene.globe.pick(viewer.camera.getPickRay(pos), scene); } catch (e) { console.error(e); }
+  if (!p && scene.pickPositionSupported) { try { p = scene.pickPosition(pos); } catch (e) { console.error(e); } }
+  if (!p) { try { p = viewer.camera.pickEllipsoid(pos, scene.globe.ellipsoid); } catch (e) { console.error(e); } }
+  if (!p) return null;
+  const c = Cesium.Cartographic.fromCartesian(p);
+  const r = x3Conv.toLv95.forward([Cesium.Math.toDegrees(c.longitude), Cesium.Math.toDegrees(c.latitude)]);
+  if (!(r && isFinite(r[0]) && isFinite(r[1]))) throw new Error("coordinate conversion failed");
+  return r;
+}
+const sizeText = (a) => Math.round(a.e1 - a.e0) + " × " + Math.round(a.n1 - a.n0) + " m (" + ((a.e1 - a.e0) * (a.n1 - a.n0) / 1e6).toFixed(2) + " km²)";
+function endAreaDrawing() {
+  if (!areaDrawing) return;
+  areaDrawing = null; RM.nav--; updateRenderMode();
+  viewer.canvas.style.cursor = ""; btnAreaDraw.classList.remove("on");
+}
+function cancelAreaDrawing() { endAreaDrawing(); clearArea(); x3Update(); }
+async function startAreaDrawing() {
+  if (areaDrawing) return;
+  clearArea();
+  let first = null;
+  RM.nav++; updateRenderMode();                       // render continuously while drawing
+  viewer.canvas.style.cursor = "crosshair"; btnAreaDraw.classList.add("on");
+  areaInfo.textContent = "Click the first corner on the map.";
+  x3Est.textContent = ""; btnX3Export.disabled = true;
+  areaDrawing = {
+    click(pos) {
+      let q = null;
+      try { q = pickLV95(pos); } catch (e) { console.error(e); areaInfo.textContent = "Area error: " + (e.message || e); return; }
+      if (!q) { areaInfo.textContent = "No ground found at that point (picking returned nothing)."; return; }
+      if (!first) { first = q; areaInfo.textContent = "Click the opposite corner."; return; }
+      const a = bboxOf(first, q);
+      endAreaDrawing();
+      x3Area = a; areaPositions = areaCorners(a); ensureAreaEntity(); x3Update();
+    },
+    move(pos) {
+      if (!first) return;
+      let q = null;
+      try { q = pickLV95(pos); } catch (e) { return; }
+      if (!q) return;
+      const a = bboxOf(first, q);
+      areaPositions = areaCorners(a); ensureAreaEntity();
+      areaInfo.textContent = sizeText(a);
+    }
+  };
+}
+btnAreaDraw.addEventListener("click", startAreaDrawing);
+btnAreaClear.addEventListener("click", () => { endAreaDrawing(); clearArea(); x3Update(); });
+
+const x3ImageWhich = () => (imagery.map.show ? "map" : "aerial");
+function x3Update() {
+  const a = x3Area;
+  x3Img.textContent = x3Terrain.checked ? "Image: " + (x3ImageWhich() === "map" ? "the map (swissTLM3D), as shown now" : "the aerial photo (swissimage), as shown now") + ". Change it under Base map." : "";
+  if (!a) {
+    if (!areaDrawing) areaInfo.textContent = "Click “Draw area”, then two corners on the map (maximum 1 km²).";
+    x3Est.textContent = ""; btnX3Export.disabled = true;
+    return;
+  }
+  const w = a.e1 - a.e0, h = a.n1 - a.n0, s = +x3Grid.value;
+  const nx = Math.floor(w / s) + 1, ny = Math.floor(h / s) + 1, verts = nx * ny, tris = 2 * (nx - 1) * (ny - 1);
+  const px = Math.min(X3.maxTexture, Math.ceil(Math.max(w, h) / +x3Tex.value));
+  areaInfo.textContent = sizeText(a);
+  let bad = "";
+  if (w * h > X3.maxArea * 1.02) bad = "The area is larger than 1 km².";
+  else if (x3Terrain.checked && verts > X3.maxVertices) bad = "Too many points: choose a coarser grid.";
+  else if (!x3Terrain.checked && !x3Bld.checked && !x3Brg.checked) bad = "Choose at least one content.";
+  else if (!x3Glb.checked && !x3Obj.checked && !x3ObjOne.checked) bad = "Choose at least one format.";
+  const parts = [];
+  if (x3Terrain.checked) parts.push("Terrain: " + verts.toLocaleString() + " points, " + tris.toLocaleString() + " triangles, image up to " + px + " px.");
+  if (x3Bld.checked || x3Brg.checked) parts.push("Buildings and bridges: size known after loading.");
+  x3Est.textContent = bad || parts.join(" ");
+  btnX3Export.disabled = !!bad;
+}
+[x3Grid, x3Tex, x3Glb, x3Obj, x3ObjOne, x3Terrain, x3Bld, x3Brg].forEach((el) => el.addEventListener("change", x3Update));
+
+// ----- coordinates: proj4 plus a correction from the swisstopo REFRAME service at the centre of the area -----
+async function x3Reframe(cE, cN) {
+  const [lon, lat] = x3Conv.toWgs.forward([cE, cN]);
+  const pt = Cesium.Cartographic.fromDegrees(lon, lat, NaN);
+  try { await Cesium.sampleTerrainMostDetailed(swissTerrain, [pt]); } catch (e) { console.error(e); }
+  const h0 = pt.height;
+  const out = { dE: 0, dN: 0, dH: 0, refined: false, heightsLn02: false };
+  if (!isFinite(h0)) return out;
+  try {
+    const r = await fetch("https://geodesy.geo.admin.ch/reframe/wgs84tolv95?easting=" + lon + "&northing=" + lat + "&altitude=" + h0 + "&format=json");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    const c = Array.isArray(j.coordinates) ? j.coordinates : [j.easting, j.northing, j.altitude];
+    const E = +c[0], N = +c[1], H = +c[2];
+    if (isFinite(E) && isFinite(N)) {
+      const [pE, pN] = x3Conv.toLv95.forward([lon, lat]);
+      out.dE = E - pE; out.dN = N - pN; out.refined = true;
+      if (isFinite(H) && Math.abs(H - h0) > 5) { out.dH = H - h0; out.heightsLn02 = true; }   // the geoid is about 50 m in Switzerland
+    }
+  } catch (e) { console.error(e); }
+  return out;
+}
+
+// ----- terrain heights from the terrain the viewer shows -----
+async function x3Sample(cart, say) {
+  const CH = 20000;
+  for (let k = 0; k < cart.length; k += CH) {
+    const part = cart.slice(k, k + CH);
+    say("Reading terrain… " + Math.round(100 * k / cart.length) + " %");
+    try { await Cesium.sampleTerrainMostDetailed(swissTerrain, part); }
+    catch (e) {                                              // no availability information: try fixed levels
+      console.error(e);
+      for (let L = 17; L >= 12 && !part.every((q) => isFinite(q.height)); L--) {
+        try { await Cesium.sampleTerrain(swissTerrain, L, part); } catch (e2) { /* next level */ }
+      }
+    }
+    if (!part.every((q) => isFinite(q.height))) throw new Error("no terrain height available inside the area");
+  }
+}
+
+// ----- aerial image: the tiles of the swissimage layer, stitched into one picture -----
+async function x3Texture(lonMin, lonMax, latMin, latMax, targetM, say, which) {
+  const provider = imagery[which].imageryProvider, ts = provider.tilingScheme, template = CONFIG.imagery[which];
+  const latC = (latMin + latMax) / 2, wM = (lonMax - lonMin) * 6378137 * Math.cos(latC), hM = (latMax - latMin) * 6356752;
+  let W = Math.ceil(wM / targetM), H = Math.ceil(hM / targetM);
+  const k = Math.min(1, X3.maxTexture / Math.max(W, H));
+  W = Math.max(16, Math.round(W * k)); H = Math.max(16, Math.round(H * k));
+  const mpp = Math.max(wM / W, hM / H);
+  let level = provider.maximumLevel;
+  for (let L = provider.minimumLevel; L <= provider.maximumLevel; L++) {
+    if ((Math.PI / Math.pow(2, L)) * 6356752 / 256 <= mpp) { level = L; break; }
+  }
+  const sw = ts.positionToTileXY(new Cesium.Cartographic(lonMin, latMin), level);
+  const ne = ts.positionToTileXY(new Cesium.Cartographic(lonMax, latMax), level);
+  const jobs = [];
+  for (let y = ne.y; y <= sw.y; y++) for (let x = sw.x; x <= ne.x; x++) jobs.push([x, y]);
+  if (jobs.length > 600) throw new Error("too many image tiles; choose a lower image resolution");
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#888"; g.fillRect(0, 0, W, H);
+  let done = 0, failed = 0;
+  for (let b = 0; b < jobs.length; b += 6) {
+    await Promise.all(jobs.slice(b, b + 6).map(async ([x, y]) => {
+      try {
+        // load the tile ourselves: Cesium's requestImage returns images flipped upside down for WebGL
+        const img = await new Promise((res, rej) => {
+          const im = new Image(); im.crossOrigin = "anonymous";
+          im.onload = () => res(im); im.onerror = () => rej(new Error("tile " + level + "/" + x + "/" + y));
+          im.src = template.replace("{z}", level).replace("{x}", x).replace("{y}", y);
+        });
+        const r = ts.tileXYToRectangle(x, y, level);
+        const x0 = (r.west - lonMin) / (lonMax - lonMin) * W, x1 = (r.east - lonMin) / (lonMax - lonMin) * W;
+        const y0 = (latMax - r.north) / (latMax - latMin) * H, y1 = (latMax - r.south) / (latMax - latMin) * H;
+        g.drawImage(img, x0 - 0.25, y0 - 0.25, x1 - x0 + 0.5, y1 - y0 + 0.5);    // a little overlap hides seams
+      } catch (e) { failed++; console.error(e); }
+      done++;
+    }));
+    say("Loading aerial image… " + Math.round(100 * done / jobs.length) + " %");
+  }
+  if (failed === jobs.length) throw new Error("the aerial image could not be loaded");
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
+  if (!blob) throw new Error("the image is too large for this browser");
+  return { blob, W, H, level, failed };
+}
+
+// ----- 3D Tiles to meshes (buildings, bridges): tiles are fetched, decoded and cut to the area here -----
+const X3T = { maxTiles: 400, maxTriangles: 4e6 };
+// Draco mesh decoder (the tiles are compressed with it): loaded from a CDN the first time it is needed
+const X3D = { mod: null, err: "", urls: [
+  "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/draco_decoder.js",
+  "https://www.gstatic.com/draco/versioned/decoders/1.5.6/draco_decoder.js"
+] };
+async function x3Draco() {
+  if (X3D.mod) return;
+  for (const u of X3D.urls) {
+    try {
+      if (typeof DracoDecoderModule === "undefined") await loadScript(u);
+      X3D.mod = await DracoDecoderModule();
+      return;
+    } catch (e) { console.error(e); X3D.err = String(e.message || e); }
+  }
+}
+function x3DracoDecode(json, bin, pr) {
+  const D = X3D.mod;
+  if (!D) throw new Error("these tiles need the Draco decoder, which could not be loaded (" + (X3D.err || "blocked?") + ")");
+  const ext = pr.extensions.KHR_draco_mesh_compression, bv = json.bufferViews[ext.bufferView];
+  const data = new Int8Array(bin.buffer, bin.byteOffset + (bv.byteOffset || 0), bv.byteLength);
+  const decoder = new D.Decoder(), buf = new D.DecoderBuffer(), mesh = new D.Mesh();
+  try {
+    buf.Init(data, data.length);
+    const st = decoder.DecodeBufferToMesh(buf, mesh);
+    if (!st.ok() || !mesh.ptr) throw new Error("Draco decoding failed: " + st.error_msg());
+    const nf = mesh.num_faces(), np = mesh.num_points(), bytes = nf * 3 * 4, ptr = D._malloc(bytes);
+    decoder.GetTrianglesUInt32Array(mesh, bytes, ptr);
+    const idx = new Uint32Array(D.HEAPF32.buffer, ptr, nf * 3).slice();
+    D._free(ptr);
+    const attrs = {};
+    for (const [name, uid] of Object.entries(ext.attributes)) {
+      const at = decoder.GetAttributeByUniqueId(mesh, uid), nc = at.num_components(), arr = new D.DracoFloat32Array();
+      decoder.GetAttributeFloatForAllPoints(mesh, at, arr);
+      const out = new Float32Array(np * nc);
+      for (let i = 0; i < out.length; i++) out[i] = arr.GetValue(i);
+      D.destroy(arr);
+      attrs[name] = { a: out, n: np, nc };
+    }
+    return { idx, attrs };
+  } finally { D.destroy(mesh); D.destroy(buf); D.destroy(decoder); }
+}
+const x3Text = (buf, off, len) => new TextDecoder().decode(new Uint8Array(buf, off, len));
+async function x3Fetch(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("HTTP " + r.status + " for " + url.split("/").slice(-2).join("/"));
+  let buf = await r.arrayBuffer();
+  const u = new Uint8Array(buf);
+  if (u[0] === 0x1f && u[1] === 0x8b && typeof DecompressionStream !== "undefined") {
+    buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  }
+  return buf;
+}
+const x3Json = async (url) => JSON.parse(new TextDecoder().decode(await x3Fetch(url)));
+
+// longitude/latitude rectangle (radians) of a tile's bounding volume
+function x3BvRect(bv, M) {
+  if (!bv) return null;
+  if (bv.region) return { w: bv.region[0], s: bv.region[1], e: bv.region[2], n: bv.region[3] };
+  const box = (pts) => {
+    const r = { w: Infinity, s: Infinity, e: -Infinity, n: -Infinity };
+    pts.forEach((p) => {
+      const c = Cesium.Ellipsoid.WGS84.cartesianToCartographic(Cesium.Matrix4.multiplyByPoint(M, p, new Cesium.Cartesian3()));
+      if (!c) return;
+      r.w = Math.min(r.w, c.longitude); r.e = Math.max(r.e, c.longitude); r.s = Math.min(r.s, c.latitude); r.n = Math.max(r.n, c.latitude);
+    });
+    return isFinite(r.w) ? r : null;
+  };
+  if (bv.box) {
+    const b = bv.box, pts = [];
+    for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) {
+      pts.push(new Cesium.Cartesian3(b[0] + i * b[3] + j * b[6] + k * b[9], b[1] + i * b[4] + j * b[7] + k * b[10], b[2] + i * b[5] + j * b[8] + k * b[11]));
+    }
+    return box(pts);
+  }
+  if (bv.sphere) {
+    const r = box([new Cesium.Cartesian3(bv.sphere[0], bv.sphere[1], bv.sphere[2])]);
+    if (!r) return null;
+    const dLat = bv.sphere[3] / 6371000, dLon = dLat / Math.max(0.2, Math.cos((r.s + r.n) / 2));
+    return { w: r.w - dLon, e: r.e + dLon, s: r.s - dLat, n: r.n + dLat };
+  }
+  return null;
+}
+// the tiles of a tileset with content inside the area (finest level)
+async function x3CollectTiles(tilesetUrl, a, corr, say) {
+  const pad = 30, rect = { w: Infinity, s: Infinity, e: -Infinity, n: -Infinity };
+  [[a.e0 - pad, a.n0 - pad], [a.e1 + pad, a.n0 - pad], [a.e1 + pad, a.n1 + pad], [a.e0 - pad, a.n1 + pad]].forEach(([E, N]) => {
+    const [lon, lat] = x3Conv.toWgs.forward([E - corr.dE, N - corr.dN]);
+    rect.w = Math.min(rect.w, Cesium.Math.toRadians(lon)); rect.e = Math.max(rect.e, Cesium.Math.toRadians(lon));
+    rect.s = Math.min(rect.s, Cesium.Math.toRadians(lat)); rect.n = Math.max(rect.n, Cesium.Math.toRadians(lat));
+  });
+  const out = [];
+  async function visit(node, base, parentM, parentRefine) {
+    const M = node.transform ? Cesium.Matrix4.multiply(parentM, Cesium.Matrix4.fromArray(node.transform), new Cesium.Matrix4()) : parentM;
+    const r = x3BvRect(node.boundingVolume, M);
+    if (r && (r.e < rect.w || r.w > rect.e || r.n < rect.s || r.s > rect.n)) return;
+    const refine = node.refine || parentRefine, kids = node.children || [];
+    const uri = node.content && (node.content.uri || node.content.url);
+    const full = uri ? new URL(uri, base).href : null;
+    if (full && /\.json(\?|$)/i.test(full)) {                          // external tileset
+      const ts = await x3Json(full);
+      return visit(ts.root, full, M, ts.root.refine || refine);
+    }
+    const before = out.length;
+    if (full && refine === "ADD") out.push({ url: full, M });
+    if (out.length > X3T.maxTiles) throw new Error("too many tiles in this area: draw a smaller area");
+    await Promise.all(kids.map((c) => visit(c, base, M, refine)));
+    if (full && refine !== "ADD" && out.length === before) out.push({ url: full, M });
+    if (out.length > X3T.maxTiles) throw new Error("too many tiles in this area: draw a smaller area");
+    say("Finding tiles… " + out.length);
+  }
+  const root = await x3Json(tilesetUrl);
+  await visit(root.root, tilesetUrl, Cesium.Matrix4.IDENTITY, root.root.refine || "REPLACE");
+  return out;
+}
+
+// glTF reading (2.0, uncompressed; quantised attributes are supported)
+const X3_CT = { 5120: [1, 127, "getInt8"], 5121: [1, 255, "getUint8"], 5122: [2, 32767, "getInt16"], 5123: [2, 65535, "getUint16"], 5125: [4, 0, "getUint32"], 5126: [4, 0, "getFloat32"] };
+function x3Accessor(json, bin, i, asInt) {
+  const acc = json.accessors[i];
+  if (acc.sparse) throw new Error("sparse accessors are not supported");
+  const nc = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+  if (!nc) throw new Error("unsupported accessor type " + acc.type);
+  const bv = json.bufferViews[acc.bufferView], [bytes, max, getter] = X3_CT[acc.componentType];
+  const stride = bv.byteStride || nc * bytes, base = bin.byteOffset + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+  const dv = new DataView(bin.buffer), out = asInt ? new Uint32Array(acc.count * nc) : new Float32Array(acc.count * nc);
+  const norm = !asInt && acc.normalized && max > 0, signed = acc.componentType === 5120 || acc.componentType === 5122;
+  for (let n = 0; n < acc.count; n++) for (let c = 0; c < nc; c++) {
+    let v = dv[getter](base + n * stride + c * bytes, true);
+    if (norm) v = signed ? Math.max(v / max, -1) : v / max;
+    out[n * nc + c] = v;
+  }
+  return { a: out, n: acc.count, nc };
+}
+function x3ParseTile(buf, M, ctx) {
+  const dv = new DataView(buf), magic = x3Text(buf, 0, 4);
+  let glb = 0, rtc = [0, 0, 0];
+  if (magic === "b3dm") {
+    const ver = dv.getUint32(4, true);
+    if (ver !== 1 && ver !== 0 && dv.getUint32(12, true) > 0xFFFFFF) throw new Error("unsupported b3dm version");
+    const ftJ = dv.getUint32(12, true), ftB = dv.getUint32(16, true), btJ = dv.getUint32(20, true), btB = dv.getUint32(24, true);
+    if (ftJ > 0) { const ft = JSON.parse(x3Text(buf, 28, ftJ)); if (Array.isArray(ft.RTC_CENTER)) rtc = ft.RTC_CENTER; }
+    glb = 28 + ftJ + ftB + btJ + btB;
+  } else if (magic !== "glTF") throw new Error("unsupported tile format (" + magic + ")");
+  const g = new DataView(buf, glb);
+  if (x3Text(buf, glb, 4) !== "glTF" || g.getUint32(4, true) !== 2) throw new Error("only glTF 2.0 tiles are supported");
+  let off = 12, json = null, bin = null;
+  const total = g.getUint32(8, true);
+  while (off < total) {
+    const len = g.getUint32(off, true), type = g.getUint32(off + 4, true);
+    if (type === 0x4E4F534A) json = JSON.parse(x3Text(buf, glb + off + 8, len));
+    else if (type === 0x004E4942) bin = new Uint8Array(buf, glb + off + 8, len);
+    off += 8 + len;
+  }
+  if (!json || !bin) throw new Error("incomplete glTF");
+  const req = (json.extensionsRequired || []).concat(json.extensionsUsed || []);
+  if (req.some((e) => /meshopt/i.test(e))) throw new Error("these tiles use meshopt compression, which the export cannot read yet");
+  if (json.extensions && json.extensions.CESIUM_RTC && json.extensions.CESIUM_RTC.center) rtc = json.extensions.CESIUM_RTC.center;
+  const chunks = [], tmp = new Cesium.Cartesian3(), tmp2 = new Cesium.Cartesian3();
+  const nodeMatrix = (n) => n.matrix ? Cesium.Matrix4.fromArray(n.matrix)
+    : Cesium.Matrix4.fromTranslationQuaternionRotationScale(
+        n.translation ? Cesium.Cartesian3.fromArray(n.translation) : Cesium.Cartesian3.ZERO,
+        n.rotation ? new Cesium.Quaternion(...n.rotation) : Cesium.Quaternion.IDENTITY,
+        n.scale ? Cesium.Cartesian3.fromArray(n.scale) : new Cesium.Cartesian3(1, 1, 1));
+  const walk = (ni, parent) => {
+    const n = json.nodes[ni], m = Cesium.Matrix4.multiply(parent, nodeMatrix(n), new Cesium.Matrix4());
+    if (n.mesh !== undefined) json.meshes[n.mesh].primitives.forEach((pr) => x3Primitive(json, bin, pr, m));
+    (n.children || []).forEach((c) => walk(c, m));
+  };
+  const x3Primitive = (json, bin, pr, m) => {
+    if ((pr.mode === undefined ? 4 : pr.mode) !== 4) return;
+    const dr = pr.extensions && pr.extensions.KHR_draco_mesh_compression ? x3DracoDecode(json, bin, pr) : null;
+    const attrOf = (name) => dr ? dr.attrs[name] || null : (pr.attributes[name] !== undefined ? x3Accessor(json, bin, pr.attributes[name]) : null);
+    const P = attrOf("POSITION"), nv = P.n;
+    let idx;
+    if (dr) idx = dr.idx;
+    else if (pr.indices !== undefined) idx = x3Accessor(json, bin, pr.indices, true).a;
+    else { idx = new Uint32Array(nv); for (let i = 0; i < nv; i++) idx[i] = i; }
+    const mat = json.materials && json.materials[pr.material], bc = (mat && mat.pbrMetallicRoughness && mat.pbrMetallicRoughness.baseColorFactor) || [0.8, 0.8, 0.8, 1];
+    const C = attrOf("COLOR_0");
+    if (C && dr) {                                                   // normalised integer colours may come back as 0..255
+      let mx = 0; for (let i = 0; i < C.a.length; i++) if (C.a[i] > mx) mx = C.a[i];
+      if (mx > 1.0001) { const k = mx > 255 ? 65535 : 255; for (let i = 0; i < C.a.length; i++) C.a[i] /= k; }
+    }
+    const bk = ["_BATCHID", "BATCHID", "_batchid", "_FEATURE_ID_0"].find((k) => (dr ? dr.attrs[k] : pr.attributes[k]) !== undefined);
+    const B = bk ? attrOf(bk) : null;
+    const E = new Float64Array(nv), N = new Float64Array(nv), H = new Float64Array(nv);
+    for (let i = 0; i < nv; i++) {
+      Cesium.Cartesian3.fromElements(P.a[i * 3], P.a[i * 3 + 1], P.a[i * 3 + 2], tmp);
+      Cesium.Matrix4.multiplyByPoint(m, tmp, tmp);
+      Cesium.Cartesian3.fromElements(tmp.x + rtc[0], -tmp.z + rtc[1], tmp.y + rtc[2], tmp);        // glTF is Y up, 3D Tiles are Z up
+      Cesium.Matrix4.multiplyByPoint(M, tmp, tmp2);
+      const c = Cesium.Ellipsoid.WGS84.cartesianToCartographic(tmp2);
+      if (!c) { E[i] = N[i] = H[i] = NaN; continue; }
+      const en = x3Conv.toLv95.forward([Cesium.Math.toDegrees(c.longitude), Cesium.Math.toDegrees(c.latitude)]);
+      E[i] = en[0] + ctx.corr.dE; N[i] = en[1] + ctx.corr.dN; H[i] = c.height + ctx.corr.dH;
+    }
+    const inside = (e, n) => e >= ctx.a.e0 && e <= ctx.a.e1 && n >= ctx.a.n0 && n <= ctx.a.n1;
+    let keepBatch = null;
+    if (B) {                                                         // whole buildings: decided by the centre of each one
+      const acc = new Map();
+      for (let i = 0; i < nv; i++) {
+        if (isNaN(E[i])) continue;
+        const k = Math.round(B.a[i * B.nc]);
+        const r = acc.get(k) || (acc.set(k, [0, 0, 0]), acc.get(k));
+        r[0] += E[i]; r[1] += N[i]; r[2]++;
+      }
+      keepBatch = new Map();
+      acc.forEach((r, k) => keepBatch.set(k, inside(r[0] / r[2], r[1] / r[2])));
+    }
+    const remap = new Int32Array(nv).fill(-1), kept = [];
+    let nvOut = 0;
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      const a0 = idx[t], a1 = idx[t + 1], a2 = idx[t + 2];
+      if (isNaN(E[a0]) || isNaN(E[a1]) || isNaN(E[a2])) continue;
+      const ok = keepBatch ? keepBatch.get(Math.round(B.a[a0 * B.nc])) : inside((E[a0] + E[a1] + E[a2]) / 3, (N[a0] + N[a1] + N[a2]) / 3);
+      if (!ok) continue;
+      for (const v of [a0, a1, a2]) if (remap[v] < 0) remap[v] = nvOut++;
+      kept.push(remap[a0], remap[a1], remap[a2]);
+    }
+    if (!kept.length) return;
+    const pos = new Float32Array(nvOut * 3), col = new Float32Array(nvOut * 3);
+    for (let v = 0; v < nv; v++) {
+      const o = remap[v];
+      if (o < 0) continue;
+      pos[o * 3] = E[v] - ctx.cE; pos[o * 3 + 1] = N[v] - ctx.cN; pos[o * 3 + 2] = H[v];
+      for (let q = 0; q < 3; q++) col[o * 3 + q] = Math.min(1, bc[q] * (C ? C.a[v * C.nc + q] : 1));
+    }
+    chunks.push({ pos, col, idx: Uint32Array.from(kept) });
+  };
+  const sc = json.scenes && json.scenes[json.scene || 0];
+  ((sc && sc.nodes) || (json.nodes ? json.nodes.map((_, i) => i) : [])).forEach((ni) => walk(ni, Cesium.Matrix4.IDENTITY));
+  return chunks;
+}
+async function x3Layer(url, label, ctx, say) {
+  const tiles = await x3CollectTiles(url, ctx.a, ctx.corr, (t) => say(label + ": " + t));
+  if (!tiles.length) return { chunks: [], tiles: 0, tris: 0 };
+  await x3Draco();
+  const all = [];
+  let done = 0, tris = 0;
+  for (let b = 0; b < tiles.length; b += 6) {
+    await Promise.all(tiles.slice(b, b + 6).map(async (t) => {
+      const ch = x3ParseTile(await x3Fetch(t.url), t.M, ctx);
+      ch.forEach((c) => { all.push(c); tris += c.idx.length / 3; });
+      done++;
+    }));
+    say(label + ": reading tiles… " + done + " / " + tiles.length);
+    if (tris > X3T.maxTriangles) throw new Error(label + ": too many triangles (" + Math.round(tris).toLocaleString() + "): draw a smaller area");
+  }
+  return { chunks: all, tiles: tiles.length, tris };
+}
+function x3Merge(chunks) {
+  let nv = 0, ni = 0;
+  chunks.forEach((c) => { nv += c.pos.length / 3; ni += c.idx.length; });
+  const pos = new Float32Array(nv * 3), col = new Float32Array(nv * 3), idx = new Uint32Array(ni);
+  let vo = 0, io = 0;
+  chunks.forEach((c) => {
+    pos.set(c.pos, vo * 3); col.set(c.col, vo * 3);
+    for (let i = 0; i < c.idx.length; i++) idx[io + i] = c.idx[i] + vo;
+    vo += c.pos.length / 3; io += c.idx.length;
+  });
+  return { pos, col, idx, nv, ni };
+}
+
+// ----- writers -----
+function buildObj(m, o) {
+  const parts = [], nv = m.nx * m.ny;
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  parts.push("# Swiss 3D Viewer export (demo)\nmtllib terrain.mtl\nusemtl terrain\n");
+  for (let i = 0; i < nv; i++) {
+    const e = o.abs ? m.E[i] : m.E[i] - o.cE, n = o.abs ? m.N[i] : m.N[i] - o.cN, h = m.H[i];
+    buf.push(o.yUp ? "v " + e.toFixed(3) + " " + h.toFixed(3) + " " + (-n).toFixed(3) + "\n"
+                   : "v " + e.toFixed(3) + " " + n.toFixed(3) + " " + h.toFixed(3) + "\n");
+    if (buf.length > 5000) flush();
+  }
+  for (let i = 0; i < nv; i++) { buf.push("vt " + m.U[i].toFixed(6) + " " + m.V[i].toFixed(6) + "\n"); if (buf.length > 5000) flush(); }
+  for (let j = 0; j < m.ny - 1; j++) for (let i = 0; i < m.nx - 1; i++) {
+    const a = j * m.nx + i + 1, b = a + 1, c = a + m.nx + 1, d = a + m.nx;
+    buf.push("f " + a + "/" + a + " " + b + "/" + b + " " + c + "/" + c + "\nf " + a + "/" + a + " " + c + "/" + c + " " + d + "/" + d + "\n");
+    if (buf.length > 3000) flush();
+  }
+  flush();
+  return new Blob(parts, { type: "text/plain" });
+}
+// OBJ of a layer (buildings, bridges): one material per (rounded) colour
+function buildObjLayer(L, o, name) {
+  const parts = [], keys = new Uint16Array(L.ni / 3), used = new Set();
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  for (let t = 0; t < keys.length; t++) {
+    let r = 0, g = 0, b = 0;
+    for (let q = 0; q < 3; q++) { const v = L.idx[t * 3 + q]; r += L.col[v * 3]; g += L.col[v * 3 + 1]; b += L.col[v * 3 + 2]; }
+    keys[t] = (Math.round(r / 3 * 31) << 10) | (Math.round(g / 3 * 31) << 5) | Math.round(b / 3 * 31);
+    used.add(keys[t]);
+  }
+  parts.push("# Swiss 3D Viewer export (demo): " + name + "\nmtllib " + name + ".mtl\n");
+  for (let i = 0; i < L.nv; i++) {
+    const e = L.pos[i * 3] + (o.abs ? o.cE : 0), n = L.pos[i * 3 + 1] + (o.abs ? o.cN : 0), h = L.pos[i * 3 + 2];
+    buf.push(o.yUp ? "v " + e.toFixed(3) + " " + h.toFixed(3) + " " + (-n).toFixed(3) + "\n" : "v " + e.toFixed(3) + " " + n.toFixed(3) + " " + h.toFixed(3) + "\n");
+    if (buf.length > 5000) flush();
+  }
+  const mtl = [];
+  used.forEach((k) => {
+    parts.push("usemtl m_" + k + "\n");
+    mtl.push("newmtl m_" + k + "\nKd " + (((k >> 10) & 31) / 31).toFixed(3) + " " + (((k >> 5) & 31) / 31).toFixed(3) + " " + ((k & 31) / 31).toFixed(3) + "\nillum 1\n");
+    for (let t = 0; t < keys.length; t++) {
+      if (keys[t] !== k) continue;
+      buf.push("f " + (L.idx[t * 3] + 1) + " " + (L.idx[t * 3 + 1] + 1) + " " + (L.idx[t * 3 + 2] + 1) + "\n");
+      if (buf.length > 3000) flush();
+    }
+    flush();
+  });
+  return { obj: new Blob(parts, { type: "text/plain" }), mtl: mtl.join("\n") };
+}
+// OBJ with everything in one file: terrain (with its image) and the coloured layers as groups
+function buildObjSingle(m, layers, o) {
+  const parts = [], used = new Set(), nvT = m ? m.nx * m.ny : 0;
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  const vline = (e, n, h) => o.yUp ? "v " + e.toFixed(3) + " " + h.toFixed(3) + " " + (-n).toFixed(3) + "\n" : "v " + e.toFixed(3) + " " + n.toFixed(3) + " " + h.toFixed(3) + "\n";
+  parts.push("# Swiss 3D Viewer export (demo): terrain and layers in one file\nmtllib model.mtl\n");
+  if (m) for (let i = 0; i < nvT; i++) { buf.push(vline(o.abs ? m.E[i] : m.E[i] - o.cE, o.abs ? m.N[i] : m.N[i] - o.cN, m.H[i])); if (buf.length > 5000) flush(); }
+  layers.forEach((L) => {
+    for (let i = 0; i < L.nv; i++) { buf.push(vline(L.pos[i * 3] + (o.abs ? o.cE : 0), L.pos[i * 3 + 1] + (o.abs ? o.cN : 0), L.pos[i * 3 + 2])); if (buf.length > 5000) flush(); }
+  });
+  if (m) for (let i = 0; i < nvT; i++) { buf.push("vt " + m.U[i].toFixed(6) + " " + m.V[i].toFixed(6) + "\n"); if (buf.length > 5000) flush(); }
+  flush();
+  if (m) {
+    parts.push("g terrain\nusemtl terrain\n");
+    for (let j = 0; j < m.ny - 1; j++) for (let i = 0; i < m.nx - 1; i++) {
+      const a = j * m.nx + i + 1, b = a + 1, c = a + m.nx + 1, d = a + m.nx;
+      buf.push("f " + a + "/" + a + " " + b + "/" + b + " " + c + "/" + c + "\nf " + a + "/" + a + " " + c + "/" + c + " " + d + "/" + d + "\n");
+      if (buf.length > 3000) flush();
+    }
+    flush();
+  }
+  let vo = nvT;
+  layers.forEach((L) => {
+    const keys = new Uint16Array(L.ni / 3), set = new Set();
+    for (let t = 0; t < keys.length; t++) {
+      let r = 0, g = 0, b = 0;
+      for (let q = 0; q < 3; q++) { const v = L.idx[t * 3 + q]; r += L.col[v * 3]; g += L.col[v * 3 + 1]; b += L.col[v * 3 + 2]; }
+      keys[t] = (Math.round(r / 3 * 31) << 10) | (Math.round(g / 3 * 31) << 5) | Math.round(b / 3 * 31);
+      set.add(keys[t]); used.add(keys[t]);
+    }
+    parts.push("g " + L.name + "\n");
+    set.forEach((k) => {
+      parts.push("usemtl m_" + k + "\n");
+      for (let t = 0; t < keys.length; t++) {
+        if (keys[t] !== k) continue;
+        buf.push("f " + (vo + L.idx[t * 3] + 1) + " " + (vo + L.idx[t * 3 + 1] + 1) + " " + (vo + L.idx[t * 3 + 2] + 1) + "\n");
+        if (buf.length > 3000) flush();
+      }
+      flush();
+    });
+    vo += L.nv;
+  });
+  const mtl = [];
+  if (m) mtl.push("newmtl terrain\nKa 1 1 1\nKd 1 1 1\nillum 1\nmap_Kd model.jpg\n");
+  used.forEach((k) => mtl.push("newmtl m_" + k + "\nKd " + (((k >> 10) & 31) / 31).toFixed(3) + " " + (((k >> 5) & 31) / 31).toFixed(3) + " " + ((k & 31) / 31).toFixed(3) + "\nillum 1\n"));
+  return { obj: new Blob(parts, { type: "text/plain" }), mtl: mtl.join("\n") };
+}
+// glTF: the terrain (with its image) and any number of coloured layers in one file
+async function buildGlb(m, o, jpegBlob, layers) {
+  const chunks = [], views = [], accessors = [], nodes = [], meshes = [], materials = [];
+  let len = 0;
+  const addView = (u8, target) => {
+    const off = len; chunks.push(u8); len += u8.byteLength;
+    const pad = (4 - (len % 4)) % 4; if (pad) { chunks.push(new Uint8Array(pad)); len += pad; }
+    views.push({ buffer: 0, byteOffset: off, byteLength: u8.byteLength, ...(target ? { target } : {}) });
+    return views.length - 1;
+  };
+  const addAcc = (typed, ct, type, target, minmax) => {
+    const v = addView(new Uint8Array(typed.buffer, typed.byteOffset, typed.byteLength), target);
+    accessors.push({ bufferView: v, componentType: ct, count: typed.length / { SCALAR: 1, VEC2: 2, VEC3: 3 }[type], type, ...(minmax || {}) });
+    return accessors.length - 1;
+  };
+  const bounds = (pos) => {
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pos.length; i += 3) for (let q = 0; q < 3; q++) { if (pos[i + q] < mn[q]) mn[q] = pos[i + q]; if (pos[i + q] > mx[q]) mx[q] = pos[i + q]; }
+    return { min: mn, max: mx };
+  };
+  const extUsed = [], root = o.abs ? [o.cE, 0, -o.cN] : [0, 0, 0];
+  let images, textures, samplers;
+  if (m) {
+    const nv = m.nx * m.ny, ni = (m.nx - 1) * (m.ny - 1) * 6;
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(ni);
+    for (let j = 0; j < m.ny; j++) for (let i = 0; i < m.nx; i++) {
+      const t = j * m.nx + i, iL = Math.max(i - 1, 0), iR = Math.min(i + 1, m.nx - 1), jD = Math.max(j - 1, 0), jU = Math.min(j + 1, m.ny - 1);
+      const dzE = (m.H[j * m.nx + iR] - m.H[j * m.nx + iL]) / ((iR - iL) * m.dx), dzN = (m.H[jU * m.nx + i] - m.H[jD * m.nx + i]) / ((jU - jD) * m.dy);
+      const l = Math.hypot(dzE, dzN, 1);
+      pos[t * 3] = m.E[t] - o.cE; pos[t * 3 + 1] = m.H[t]; pos[t * 3 + 2] = -(m.N[t] - o.cN);     // glTF is Y up: x = east, y = height, z = -north
+      nor[t * 3] = -dzE / l; nor[t * 3 + 1] = 1 / l; nor[t * 3 + 2] = dzN / l;
+      uv[t * 2] = m.U[t]; uv[t * 2 + 1] = 1 - m.V[t];
+    }
+    let w = 0;
+    for (let j = 0; j < m.ny - 1; j++) for (let i = 0; i < m.nx - 1; i++) {
+      const a = j * m.nx + i, b = a + 1, c = a + m.nx + 1, d = a + m.nx;
+      idx[w++] = a; idx[w++] = b; idx[w++] = c; idx[w++] = a; idx[w++] = c; idx[w++] = d;
+    }
+    const aI = addAcc(idx, 5125, "SCALAR", 34963), aP = addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), aN = addAcc(nor, 5126, "VEC3", 34962), aU = addAcc(uv, 5126, "VEC2", 34962);
+    const iv = addView(new Uint8Array(await jpegBlob.arrayBuffer()));
+    images = [{ bufferView: iv, mimeType: "image/jpeg" }]; textures = [{ source: 0, sampler: 0 }];
+    samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }];
+    materials.push({ pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true, extensions: { KHR_materials_unlit: {} } });
+    meshes.push({ primitives: [{ attributes: { POSITION: aP, NORMAL: aN, TEXCOORD_0: aU }, indices: aI, material: materials.length - 1, mode: 4 }] });
+    nodes.push({ name: "terrain", mesh: meshes.length - 1, translation: root });
+    extUsed.push("KHR_materials_unlit");
+  }
+  (layers || []).forEach((L) => {
+    const pos = new Float32Array(L.nv * 3);
+    for (let i = 0; i < L.nv; i++) { pos[i * 3] = L.pos[i * 3]; pos[i * 3 + 1] = L.pos[i * 3 + 2]; pos[i * 3 + 2] = -L.pos[i * 3 + 1]; }
+    const aI = addAcc(L.idx, 5125, "SCALAR", 34963), aP = addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), aC = addAcc(L.col, 5126, "VEC3", 34962);
+    materials.push({ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true });
+    meshes.push({ name: L.name, primitives: [{ attributes: { POSITION: aP, COLOR_0: aC }, indices: aI, material: materials.length - 1, mode: 4 }] });
+    nodes.push({ name: L.name, mesh: meshes.length - 1, translation: root });
+  });
+  const json = {
+    asset: { version: "2.0", generator: "Swiss 3D Viewer (demo)" },
+    scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, materials, accessors, bufferViews: views, buffers: [{ byteLength: len }],
+    ...(extUsed.length ? { extensionsUsed: extUsed } : {}), ...(images ? { images, textures, samplers } : {})
+  };
+  let jb = new TextEncoder().encode(JSON.stringify(json));
+  const jp = Math.ceil(jb.length / 4) * 4;
+  if (jp !== jb.length) { const t = new Uint8Array(jp).fill(0x20); t.set(jb); jb = t; }
+  const head = new DataView(new ArrayBuffer(20));
+  head.setUint32(0, 0x46546C67, true); head.setUint32(4, 2, true); head.setUint32(8, 12 + 8 + jb.length + 8 + len, true);
+  head.setUint32(12, jb.length, true); head.setUint32(16, 0x4E4F534A, true);
+  const binHead = new DataView(new ArrayBuffer(8));
+  binHead.setUint32(0, len, true); binHead.setUint32(4, 0x004E4942, true);
+  return new Blob([head, jb, binHead, ...chunks], { type: "model/gltf-binary" });
+}
+
+// ----- the export -----
+async function exportTerrain3D() {
+  const a = x3Area;
+  if (!a) return;
+  btnX3Export.disabled = true;
+  const say = (t) => { x3Status.textContent = t; };
+  try {
+    await x3Libs();
+    if (!swissTerrain) throw new Error("the terrain is not loaded yet");
+    const wantT = x3Terrain.checked, which = x3ImageWhich();
+    const s = +x3Grid.value, w = a.e1 - a.e0, h = a.n1 - a.n0;
+    const cE = (a.e0 + a.e1) / 2, cN = (a.n0 + a.n1) / 2;
+    say("Preparing coordinates…");
+    const corr = await x3Reframe(cE, cN);
+    let m = null, tex = null;
+    if (wantT) {
+      const nx = Math.floor(w / s) + 1, ny = Math.floor(h / s) + 1, dx = w / (nx - 1), dy = h / (ny - 1);
+      const cart = new Array(nx * ny);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const [lon, lat] = x3Conv.toWgs.forward([a.e0 + i * dx - corr.dE, a.n0 + j * dy - corr.dN]);
+        cart[j * nx + i] = Cesium.Cartographic.fromDegrees(lon, lat, NaN);
+      }
+      await x3Sample(cart, say);
+      let lonMin = Infinity, lonMax = -Infinity, latMin = Infinity, latMax = -Infinity;
+      cart.forEach((c) => {
+        if (c.longitude < lonMin) lonMin = c.longitude; if (c.longitude > lonMax) lonMax = c.longitude;
+        if (c.latitude < latMin) latMin = c.latitude; if (c.latitude > latMax) latMax = c.latitude;
+      });
+      tex = await x3Texture(lonMin, lonMax, latMin, latMax, +x3Tex.value, say, which);
+      say("Building the terrain…");
+      const nv = nx * ny;
+      m = { nx, ny, dx, dy, E: new Float64Array(nv), N: new Float64Array(nv), H: new Float64Array(nv), U: new Float32Array(nv), V: new Float32Array(nv) };
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const t = j * nx + i, c = cart[t];
+        m.E[t] = a.e0 + i * dx; m.N[t] = a.n0 + j * dy; m.H[t] = c.height + corr.dH;
+        m.U[t] = (c.longitude - lonMin) / (lonMax - lonMin); m.V[t] = (c.latitude - latMin) / (latMax - latMin);
+      }
+    }
+    const ctx = { a, corr, cE, cN };
+    const layers = [], notes = [];
+    for (const [want, name, label, url] of [[x3Bld.checked, "buildings", "Buildings", CONFIG.buildings], [x3Brg.checked, "bridges", "Bridges", CONFIG.bridges]]) {
+      if (!want) continue;
+      const r = await x3Layer(url, label, ctx, say);
+      if (!r.chunks.length) { notes.push(label + ": nothing found inside the area"); continue; }
+      const L = x3Merge(r.chunks); L.name = name; layers.push(L);
+      notes.push(label + ": " + Math.round(L.ni / 3).toLocaleString() + " triangles from " + r.tiles + " tiles");
+    }
+    const o = { abs: x3Coord.value === "abs", yUp: x3Up.value === "y", cE, cN };
+    const zip = new JSZip();
+    if (x3Glb.checked) { say("Writing glTF…"); zip.file("model.glb", await buildGlb(m, o, tex && tex.blob, layers)); }
+    if (x3Obj.checked) {
+      say("Writing OBJ…");
+      if (m) {
+        zip.file("terrain.obj", buildObj(m, o));
+        zip.file("terrain.mtl", "newmtl terrain\nKa 1 1 1\nKd 1 1 1\nillum 1\nmap_Kd terrain.jpg\n");
+        zip.file("terrain.jpg", tex.blob);
+      }
+      layers.forEach((L) => { const r = buildObjLayer(L, o, L.name); zip.file(L.name + ".obj", r.obj); zip.file(L.name + ".mtl", r.mtl); });
+    }
+    if (x3ObjOne.checked) {
+      say("Writing single OBJ…");
+      const r = buildObjSingle(m, layers, o);
+      zip.file("model.obj", r.obj); zip.file("model.mtl", r.mtl);
+      if (m) zip.file("model.jpg", tex.blob);
+    }
+    const f1 = (v) => v.toFixed(1);
+    zip.file("README.txt", [
+      "Swiss 3D Viewer export (demo)",
+      "Created: " + new Date().toISOString(),
+      "",
+      "Area (CH1903+ / LV95, EPSG:2056): E " + f1(a.e0) + " to " + f1(a.e1) + ", N " + f1(a.n0) + " to " + f1(a.n1) + " (" + Math.round(w) + " x " + Math.round(h) + " m)",
+      "Content: " + [m ? "terrain mesh, grid spacing " + s + " m, with " + (which === "map" ? "map image (swissTLM3D)" : "aerial image (swissimage)") + " (" + tex.W + " x " + tex.H + " px)" : null].concat(notes).filter(Boolean).join("; "),
+      "Buildings and bridges are exported as coloured surfaces (no textures). Whole buildings are kept when their centre lies inside the area.",
+      "Coordinates: " + (o.abs ? "absolute LV95" : "local origin at the area centre, E " + f1(cE) + ", N " + f1(cN) + " (heights are not shifted)"),
+      "Horizontal position: swisstopo approximate formulas (about 1 m)" + (corr.refined ? ", corrected at the area centre with swisstopo REFRAME (dE " + corr.dE.toFixed(2) + " m, dN " + corr.dN.toFixed(2) + " m)" : " (REFRAME was not reachable: accuracy about 1 m)"),
+      "Heights: " + (corr.heightsLn02 ? "LN02, converted from ellipsoidal heights with the geoid offset at the area centre (" + corr.dH.toFixed(2) + " m)" : "ellipsoidal (WGS84), as in the viewer: the conversion to LN02 was not available"),
+      "Files: model.glb (glTF), terrain.obj / buildings.obj / bridges.obj (one OBJ per content), model.obj (everything in one OBJ), as chosen",
+      "OBJ axes: " + (o.yUp ? "Y up (x = east, y = height, z = -north)" : "Z up (x = east, y = north, z = height)"),
+      "glTF axes: Y up (x = east, y = height, z = -north)" + (o.abs ? "; the node translation holds the LV95 origin, the meshes themselves are relative to the area centre" : ""),
+      "",
+      "Terrain: swissALTI3D, from the swisstopo Cesium terrain service (ch.swisstopo.terrain.3d)",
+      "Image: " + (which === "map" ? "swissTLM3D map" : "swissimage") + ", swisstopo",
+      "Buildings: swissBUILDINGS3D, bridges: swissTLM3D, swisstopo",
+      "(c) swisstopo - Abgeleitete Modelle / Modeles derives (TGMM)",
+      "Demo data: please check the terms of use before sharing."
+    ].join("\r\n"));
+    say("Packing…");
+    const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 3 } });
+    const name = "swiss3d-export-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".zip";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob); link.download = name;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    say("Saved " + name + " (" + (blob.size / 1048576).toFixed(1) + " MB). " + notes.join(". ") + (tex && tex.failed ? ". " + tex.failed + " image tiles missing" : ""));
+  } catch (e) {
+    console.error(e);
+    say("Export failed: " + (e.message || e));
+  } finally {
+    x3Update();
+  }
+}
+btnX3Export.addEventListener("click", exportTerrain3D);
 </script>
 </body>
 </html>
