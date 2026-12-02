@@ -1627,6 +1627,7 @@ let points = [];
 let measureEntities = [];
 let lineEntity = null;
 let cursorPos = null;
+let draped = null;                               // the finished measurement line, following the terrain
 
 const fmt = (m) => (m >= 1000 ? (m / 1000).toFixed(3) + " km" : m.toFixed(1) + " m");
 function totalLength(list) {
@@ -1647,7 +1648,7 @@ function measureText(list) {                      // 3D length, horizontal lengt
 }
 function clearMeasure() {
   measureEntities.forEach((e) => viewer.entities.remove(e));
-  measureEntities = []; points = []; cursorPos = null; lineEntity = null;
+  measureEntities = []; points = []; cursorPos = null; lineEntity = null; draped = null;
   if (typeof closeProfile === "function") closeProfile();
   btnProfile.disabled = true;
   scene.requestRender();
@@ -1656,7 +1657,7 @@ function clearMeasure() {
 function startLine() {
   lineEntity = viewer.entities.add({
     polyline: {
-      positions: new Cesium.CallbackProperty(() => (cursorPos ? [...points, cursorPos] : points), false),
+      positions: new Cesium.CallbackProperty(() => (draped && !measuring ? draped : cursorPos ? [...points, cursorPos] : points), false),
       width: 3,
       material: Cesium.Color.fromCssColorString("#d8232a"),
       depthFailMaterial: Cesium.Color.fromCssColorString("#d8232a").withAlpha(0.6)
@@ -1763,6 +1764,17 @@ async function profileFromTerrain(en, n) {        // fallback: heights from the 
   pts.forEach((q, i) => { q.h = carts[i].height; });
   return pts.filter((q) => isFinite(q.h));
 }
+async function drapeLine(P, my) {                // sample the terrain along the profile and redraw the line on the ground
+  try {
+    const carts = P.map((q) => { const [lo, la] = X3C.toWgs.forward([q.E, q.N]); return Cesium.Cartographic.fromDegrees(lo, la); });
+    await Cesium.sampleTerrainMostDetailed(scene.terrainProvider, carts);
+    if (my !== profToken && !points.length) return;
+    const ok = carts.filter((c) => isFinite(c.height));
+    if (ok.length < 2 || !lineEntity) return;
+    draped = ok.map((c) => Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, c.height + 2));   // 2 m above the ground so it stays visible
+    scene.requestRender();
+  } catch (e) { console.error("Line on terrain:", e); }
+}
 function profileStats(P) {
   let up = 0, down = 0, mn = Infinity, mx = -Infinity;
   for (let i = 0; i < P.length; i++) {
@@ -1795,7 +1807,9 @@ async function showProfile() {
   profStats.innerHTML = "<span>Highest <b>" + f(st.mx) + " m</b></span><span>Lowest <b>" + f(st.mn) + " m</b></span><span>Ascent <b>+" + f(st.up) + " m</b></span><span>Descent <b>\u2212" + f(st.down) + " m</b></span><span>Length <b>" + fmt(st.len) + "</b></span><span>Slope length <b>" + fmt(st.len3) + "</b></span><span>Hiking time (approx.) <b>" + tt + "</b></span>";
   profSrc.textContent = srcShort;
   profNote.textContent = src + ". Move the mouse over the chart to see the point in the 3D view. Ascent and descent are summed along the profile; hiking time is a rough estimate.";
-  profHover = -1; setProfH(); }
+  profHover = -1; setProfH();
+  drapeLine(P, my);
+}
 function niceStep(range, n) {
   const raw = range / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
   return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
