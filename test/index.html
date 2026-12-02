@@ -1,0 +1,2481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://3d.geo.admin.ch" crossorigin>
+<link rel="preconnect" href="https://wmts20.geo.admin.ch" crossorigin>
+<link rel="preconnect" href="https://wmts10.geo.admin.ch" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<title>TEST - Swiss 3D Viewer</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.133.1/Build/Cesium/Widgets/widgets.css">
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.133.1/Build/Cesium/Cesium.js"></script>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1d1f22; --muted: #6a6f76; --line: #d9dce0; --accent: #d8232a;
+    --shadow: 0 2px 10px rgba(0,0,0,.18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #25282c; --fg: #eceef0; --muted: #9aa0a8; --line: #3d4146; --shadow: 0 2px 10px rgba(0,0,0,.5); }
+  }
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); }
+  #cesiumContainer { position: absolute; inset: 0; }
+  .panel {
+    position: absolute; left: 12px; top: 76px; width: 270px; max-height: calc(100% - 100px); overflow: auto;
+    background: var(--bg); border-radius: 4px; box-shadow: var(--shadow); border-top: 3px solid var(--accent);
+  }
+  .panel h1 { font-size: 15px; margin: 0; padding: 10px 12px; }
+  .panel section { padding: 10px 12px; border-top: 1px solid var(--line); }
+  .panel h2 { font-size: 13px; margin: 0 0 6px; font-weight: 600; }
+  label { display: flex; align-items: center; gap: 8px; padding: 2px 0; cursor: pointer; }
+  button {
+    font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 3px; padding: 4px 10px; cursor: pointer;
+  }
+  button:hover { border-color: var(--fg); }
+  button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  #measureResult { font-weight: 600; margin-top: 6px; }
+  #info table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  #info td { padding: 2px 4px; border-bottom: 1px solid var(--line); vertical-align: top; word-break: break-word; }
+  #info td:first-child { color: var(--muted); width: 42%; }
+  #status { position: absolute; left: 12px; bottom: 12px; background: var(--bg); padding: 4px 10px;
+            border-radius: 3px; box-shadow: var(--shadow); font-size: 12px; }
+  #status:empty { display: none; }
+  select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 2px 4px; }
+  .stats { margin: 8px 0 0; font: 11.5px/1.5 ui-monospace, Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
+  /* collapsible categories: bold title when open, normal weight when closed, clear chevron */
+  .panel details > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: 13px; font-weight: 400; }
+  .panel details > summary::-webkit-details-marker { display: none; }
+  .panel details > summary::before { content: "\25B8"; display: inline-block; width: 12px; color: var(--accent); font-size: 14px; }
+  .panel details[open] > summary { font-weight: 700; }
+  .panel details[open] > summary::before { content: "\25BE"; }
+  .panel details > summary:hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
+  .panel details.cat { border-top: 1px solid var(--line); }
+  .panel details.cat > :not(summary) { margin-left: 12px; margin-right: 12px; }
+  .panel details.cat > :last-child { margin-bottom: 10px; }
+  .panel details details { margin-top: 6px; }
+  .panel details details > summary { padding: 4px 0; }
+
+  /* banner, like map.geo.admin.ch */
+  #banner { position: absolute; left: 0; right: 0; top: 0; height: 64px; z-index: 20; box-sizing: border-box;
+            display: grid; grid-template-columns: 1fr minmax(240px, 520px) 1fr; align-items: center; gap: 16px; padding: 0 16px;
+            background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+            border-bottom: 2px solid var(--accent); box-shadow: var(--shadow); }
+  #banner .logo { justify-self: start; display: flex; align-items: center; color: var(--fg); text-decoration: none; }
+  #logoImg { height: 54px; width: auto; max-width: 100%; display: block; }
+  #logoFallback { display: none; align-items: center; gap: 10px; }
+  #logoFallback .wordmark { font: 600 10px/1.3 system-ui, sans-serif; }
+  .search { position: relative; }
+  #searchBtn { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 34px; border: 0; background: transparent; padding: 0;
+               display: flex; align-items: center; justify-content: center; color: var(--fg); }
+  #searchResults { position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: var(--bg); border-radius: 4px;
+                   box-shadow: var(--shadow); max-height: 60vh; overflow: auto; }
+  #searchResults:empty { display: none; }
+  .credits { justify-self: end; text-align: right; font-size: 11px; line-height: 1.3; color: var(--muted); white-space: nowrap; }
+  .cesium-viewer-toolbar, .cesium-viewer-fullscreenContainer { top: 72px !important; }
+
+  /* the whole tool panel can be condensed by clicking its title */
+  .panel:not(.info-panel) > h1 { cursor: pointer; display: flex; align-items: center; gap: 8px; user-select: none; }
+  .panel:not(.info-panel) > h1::before { content: "\25BE"; color: var(--accent); }
+  .panel.collapsed > h1::before { content: "\25B8"; }
+  .panel.collapsed > :not(h1) { display: none; }
+  .panel.collapsed { width: auto; }
+
+  /* tool column on the right */
+  #tools { position: absolute; right: 12px; top: 112px; z-index: 15; display: flex; flex-direction: column; gap: 8px; }
+  .tool { position: relative; }
+  #tools .tool > button { width: 40px; height: 40px; border-radius: 50%; padding: 0; border: 0; color: var(--fg);
+                          display: flex; align-items: center; justify-content: center;
+                          background: color-mix(in srgb, var(--bg) 92%, transparent); box-shadow: var(--shadow); }
+  #tools .tool > button:hover { background: var(--bg); }
+  #tools .tool > button.on { background: var(--accent); color: #fff; }
+  .tool-pop { position: absolute; right: calc(100% + 10px); top: 0; width: 260px; max-width: calc(100vw - 90px); box-sizing: border-box;
+              background: var(--bg); border-top: 3px solid var(--accent); border-radius: 4px; box-shadow: var(--shadow); padding: 10px 12px; }
+  .tool-pop[hidden] { display: none; }
+  #popX3 { width: 300px; }
+  .tool-pop h3 { margin: 0 0 8px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .tool-pop .pop-x { margin: 0; padding: 0 8px; line-height: 1.4; }
+  .tool-pop label { justify-content: space-between; }
+  .tool-pop button { margin-top: 6px; }
+  .info-panel.behind { display: none !important; }
+  #measureResult { white-space: pre-line; }
+
+  .layer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .layer-row label { flex: 1; }
+  button.mini { padding: 0 8px; font-size: 16px; line-height: 1.5; }
+
+  /* navigation bar */
+  #nav { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 4px;
+         padding: 5px 8px; border-radius: 24px; background: color-mix(in srgb, var(--bg) 88%, transparent); box-shadow: var(--shadow); }
+  #nav button { width: 34px; height: 34px; border-radius: 50%; padding: 0; font-size: 17px; line-height: 1;
+                display: flex; align-items: center; justify-content: center; }
+  #nav button.wide { width: auto; padding: 0 12px; border-radius: 17px; font-size: 12px; }
+  #nav .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  #navNeedle { transform-origin: 12px 12px; }
+  @media (max-width: 800px) { #banner { grid-template-columns: auto 1fr; } .credits, #logoFallback .wordmark { display: none; } #logoImg { height: 42px; max-width: 55vw; } }
+  @media (max-width: 600px) { #nav { transform: translateX(-50%) scale(.9); } }
+  .slider { margin: 8px 0 0; font-size: 12px; } .slider input { width: 100%; }
+  .info-panel { left: auto; right: 66px; top: 112px; width: 310px; max-height: calc(100% - 190px); }
+  .info-panel h1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .info-panel h1 button { padding: 0 8px; line-height: 1.4; }
+  .info-panel[hidden], button[hidden] { display: none; }
+  #info button { margin-top: 8px; }
+  #info td { white-space: pre-line; }
+  #searchBox { width: 100%; box-sizing: border-box; font: inherit; color: var(--fg); background: var(--bg);
+               border: 1px solid var(--line); border-radius: 3px; padding: 8px 38px 8px 12px; }
+  #searchResults button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
+                          border-radius: 0; padding: 6px 4px; font-size: 13px; }
+  #searchResults button:hover { background: var(--line); }
+  #searchResults .hint { margin: 4px 0 0; }
+  @media (max-width: 600px) { .info-panel { top: auto; bottom: 88px; left: 12px; right: 12px; width: auto; max-height: 38%; } }
+  @media (max-width: 600px) { .panel { width: calc(100% - 24px); max-height: 45%; } }
+  #testBadge { position: fixed; left: 50%; bottom: 62px; transform: translateX(-50%); z-index: 50; background: #d8232a; color: #fff; font: 700 11px/1 sans-serif; padding: 4px 8px; border-radius: 3px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="cesiumContainer"></div>
+
+<header id="banner">
+  <a class="logo" href="https://www.swisstopo.admin.ch" target="_blank" rel="noopener">
+    <!-- Put the official Confederation logo next to this file as logo.svg; until then the drawing below is shown. -->
+    <img id="logoImg" src="logo.svg" alt="Schweizerische Eidgenossenschaft, Confédération suisse, Confederazione Svizzera, Confederaziun svizra"
+         onerror="this.style.display='none';document.getElementById('logoFallback').style.display='flex'">
+    <span id="logoFallback" role="img" aria-label="Schweizerische Eidgenossenschaft, Confédération suisse, Confederazione Svizzera, Confederaziun svizra">
+      <svg width="34" height="40" viewBox="0 0 34 40" aria-hidden="true">
+        <path d="M1 1H33V19C33 29 26 35 17 39C8 35 1 29 1 19Z" fill="#da291c"/>
+        <rect x="14" y="7" width="6" height="20" fill="#fff"/><rect x="7" y="14" width="20" height="6" fill="#fff"/>
+      </svg>
+      <span class="wordmark">Schweizerische Eidgenossenschaft<br>Confédération suisse<br>Confederazione Svizzera<br>Confederaziun svizra</span>
+    </span>
+  </a>
+  <div class="search">
+    <input type="search" id="searchBox" placeholder="Search a place or address…" autocomplete="off" aria-label="Search a place or address">
+    <button id="searchBtn" aria-label="Search" title="Search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+        <circle cx="10" cy="10" r="6.5"/><path d="M15 15L21 21"/></svg>
+    </button>
+    <div id="searchResults"></div>
+  </div>
+  <div class="credits"><div>©swisstopo</div><div>Abgeleitete Modelle</div><div>Modèles dérivés (TGMM)</div></div>
+</header>
+
+<div class="panel">
+  <h1>Swiss 3D Viewer</h1>
+
+
+  <details class="cat" open>
+    <summary>Base map</summary>
+    <label><input type="radio" name="basemap" value="aerial" checked> Aerial imagery (swissimage)</label>
+    <label><input type="radio" name="basemap" value="map"> Map (swissTLM3D)</label>
+  </details>
+
+  <details class="cat" open>
+    <summary>Layers</summary>
+    <label><input type="checkbox" id="chkTerrain" checked> Terrain (swissALTI3D)</label>
+    <label><input type="checkbox" id="chkBuildings" checked> Buildings (swissBUILDINGS3D)</label>
+    <label><input type="checkbox" id="chkBridges" checked> Bridges and cableways (swissTLM3D)</label>
+    <label><input type="checkbox" id="chkVegetation"> Vegetation</label>
+    <label><input type="checkbox" id="chkNames" checked> Place names (swissNAMES3D)</label>
+    <label><input type="checkbox" id="chkHiking"> Hiking trails, 2D (swissTLM3D)</label>
+    <div class="layer-row">
+      <label><input type="checkbox" id="chkDsm"> DSM Mesh (demo)</label>
+      <button class="mini" id="btnDsmZoom" title="Zoom to the DSM mesh (local coverage)" aria-label="Zoom to the DSM mesh">&#8982;</button>
+    </div>
+  </details>
+
+  <details class="cat">
+    <summary>Weather (live)</summary>
+    <label><input type="checkbox" id="chkWx" checked> MeteoSwiss stations</label>
+    <p class="hint" id="wxInfo">Loading…</p>
+    <label>Effect
+      <select id="fxSel">
+        <option value="auto">Auto (live data)</option>
+        <option value="rain">Rain (manual)</option>
+        <option value="snow">Snow (manual)</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
+    <label>Intensity (manual) <input type="range" id="fxInt" min="0.1" max="1" step="0.05" value="0.6"></label>
+    <p class="hint" id="fxStatus"></p>
+    <p class="hint">Source: MeteoSwiss</p>
+  </details>
+
+  <details class="cat">
+    <summary>Atmosphere, clouds and forecast</summary>
+    <label><input type="checkbox" id="chkAtmo"> Live atmosphere (haze, sky)</label>
+    <label><input type="checkbox" id="chkClouds"> Clouds (ICON forecast)</label>
+    <label><input type="checkbox" id="chkSun"> Real sun (follows the time above)</label>
+    <label><input type="checkbox" id="chkShadows"> Shadows (follow the sun, heavier)</label>
+    <label>Time <input type="range" id="fcTime" min="0" max="48" step="1" value="0"></label>
+    <p class="hint" id="fcLbl">Now (live stations)</p>
+    <p class="hint" id="atmoInfo" style="white-space: pre-line"></p>
+    <p class="hint">Forecast: weather data by Open-Meteo.com (MeteoSwiss ICON)</p>
+  </details>
+
+
+  <details class="cat">
+    <summary>Performance</summary>
+    <label>Preset
+      <select id="preset">
+        <option value="default">Cesium default (baseline)</option>
+        <option value="fast">Fast (mild limits)</option>
+        <option value="balanced">Balanced</option>
+        <option value="quality">Quality</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="chkHover" checked> Highlight on hover</label>
+    <pre id="stats" class="stats"></pre>
+    <button id="btnCopy" title="Copy the current statistics and settings">Copy stats</button>
+    <details><summary>Fine-tuning</summary>
+      <div id="sliders"></div>
+      <p class="hint">A lower pixel error means sharper but heavier.</p>
+    </details>
+  </details>
+
+</div>
+
+<div class="panel info-panel" id="infoPanel" hidden>
+  <h1><span id="infoTitle">Selected object</span><button id="btnCloseInfo" aria-label="Close">×</button></h1>
+  <section id="info">
+    <table id="infoTable"></table>
+    <button id="btnAllAttrs" hidden>Show all attributes</button>
+  </section>
+</div>
+<div id="testBadge">TEST VERSION</div>
+<div id="tools" role="toolbar" aria-label="Tools">
+  <div class="tool">
+    <button id="toolHome" title="Back to the start view" aria-label="Back to the start view">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 10v9.5h5v-6h3v6h5V10"/></svg>
+    </button>
+  </div>
+  <div class="tool">
+    <button id="toolMeasure" title="Measure distance" aria-label="Measure distance" aria-expanded="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg>
+    </button>
+    <div class="tool-pop" id="popMeasure" hidden>
+      <h3><span>Measure distance</span><button class="pop-x" data-close="popMeasure" aria-label="Close" title="Close">×</button></h3>
+      <button id="btnMeasure">Start measuring</button>
+      <button id="btnClear">Clear</button>
+      <div id="measureResult"></div>
+      <p class="hint">Left-click to add points, right-click to finish. Closing this window stops measuring; the line stays until you clear it.</p>
+    </div>
+  </div>
+  <div class="tool">
+    <button id="toolExport" title="Export the view as an image" aria-label="Export the view as an image" aria-expanded="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+    </button>
+    <div class="tool-pop" id="popExport" hidden>
+      <h3><span>Export view</span><button class="pop-x" data-close="popExport" aria-label="Close" title="Close">×</button></h3>
+      <label>Resolution <select id="expScale"></select></label>
+      <p class="hint" id="expSize"></p>
+      <label>Format
+        <select id="expFormat"><option value="png">PNG (lossless)</option><option value="jpeg">JPEG (smaller file)</option></select>
+      </label>
+      <label><input type="checkbox" id="expAA" checked> Smooth edges (anti-aliasing)</label>
+      <label><input type="checkbox" id="expCredit" checked> Add credit line</label>
+      <button id="btnExport">Save image</button>
+      <p class="hint">Higher resolution gives sharper edges and labels, but no extra detail in textures or 3D models. Panels and buttons are not included.</p>
+    </div>
+  </div>
+  <div class="tool">
+    <button id="toolX3" title="Export 3D data of an area" aria-label="Export 3D data of an area" aria-expanded="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+    </button>
+    <div class="tool-pop" id="popX3" hidden>
+      <h3><span>Export 3D data</span><button class="pop-x" data-close="popX3" aria-label="Close" title="Close">×</button></h3>
+      <button id="btnAreaDraw">Draw area</button>
+      <button id="btnAreaClear">Clear</button>
+      <p class="hint" id="areaInfo"></p>
+      <label><input type="checkbox" id="x3Terrain" checked> Terrain with image</label>
+      <label><input type="checkbox" id="x3Bld" checked> Buildings (swissBUILDINGS3D)</label>
+      <label><input type="checkbox" id="x3Brg"> Bridges and structures (swissTLM3D)</label>
+      <label>Terrain grid
+        <select id="x3Grid"><option value="10">10 m</option><option value="5" selected>5 m</option><option value="2">2 m</option><option value="1">1 m</option></select>
+      </label>
+      <label>Image resolution
+        <select id="x3Tex"><option value="2">2 m per pixel</option><option value="1">1 m per pixel</option><option value="0.5" selected>about 0.5 m (best)</option></select>
+      </label>
+      <label><input type="checkbox" id="x3Glb" checked> glTF (.glb)</label>
+      <label><input type="checkbox" id="x3Obj" checked> OBJ, one file per content</label>
+      <label><input type="checkbox" id="x3ObjOne"> OBJ, single file (model.obj)</label>
+      <label><input type="checkbox" id="x3Dxf"> DXF for CAD (geometry only, no image)</label>
+      <label>Coordinates
+        <select id="x3Coord"><option value="abs" selected>LV95 (absolute)</option><option value="local">Local origin (area centre)</option></select>
+      </label>
+      <label>OBJ up axis
+        <select id="x3Up"><option value="z" selected>Z up (GIS, CAD)</option><option value="y">Y up (3D viewers)</option></select>
+      </label>
+      <p class="hint" id="x3Img"></p>
+      <p class="hint" id="x3Est"></p>
+      <button id="btnX3Export">Export</button>
+      <p class="hint" id="x3Status"></p>
+    </div>
+  </div>
+</div>
+<div id="nav" role="group" aria-label="Navigation">
+  <button data-nav="left" title="Rotate left" aria-label="Rotate left">&#10226;</button>
+  <button data-nav="right" title="Rotate right" aria-label="Rotate right">&#10227;</button>
+  <span class="sep"></span>
+  <button data-nav="tiltUp" title="Tilt up (towards the horizon)" aria-label="Tilt up">&#9650;</button>
+  <button data-nav="compass" title="Reset north" aria-label="Reset north">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><g id="navNeedle"><path d="M12 3L16.5 13H7.5Z" fill="#d8232a"/><path d="M12 21L7.5 13H16.5Z" fill="#8a8f96"/></g></svg>
+  </button>
+  <button data-nav="tiltDown" title="Tilt down (towards top view)" aria-label="Tilt down">&#9660;</button>
+  <span class="sep"></span>
+  <button data-nav="zoomOut" title="Zoom out" aria-label="Zoom out">&minus;</button>
+  <button data-nav="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+  <span class="sep"></span>
+  <button data-nav="top" class="wide" title="Look straight down" aria-label="Top view">Top</button>
+</div>
+<div id="status">Loading data…</div>
+
+<script>
+// ---------- Configuration: edit URLs here ----------
+const CONFIG = {
+  terrain: "https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1",
+  buildings: "https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/tileset.json",
+  vegetation: "https://3d.geo.admin.ch/ch.swisstopo.vegetation.3d/v1/tileset.json",
+  bridges: "https://3d.geo.admin.ch/ch.swisstopo.swisstlm3d.3d/v1/tileset.json",      // bridges, cableways and other structures
+  names: "https://3d.geo.admin.ch/ch.swisstopo.swissnames3d.3d/v2/tileset.json",      // place name labels (3D Tiles 1.1)
+  dsm: "https://test-s3-bucket.cesium.fsdi.admin.ch/3D_Viewer_min/data/DSM_Mesh/Fribourg_reproj/tileset.json",   // demo mesh, local coverage
+  imagery: {
+    aerial: "https://wmts20.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/current/4326/{z}/{x}/{y}.jpeg",
+    map: "https://wmts10.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-karte-farbe.3d/default/current/4326/{z}/{x}/{y}.jpeg"
+  },
+  // Rough extent of Switzerland (west, south, east, north in degrees)
+  rectangle: [5.013926957923385, 45.35600133779394, 11.477436312994008, 48.27502358353741],
+  // Start view: Bern
+  start: { lon: 7.4474, lat: 46.9350, height: 900, heading: 0, pitch: -30 }
+};
+
+const statusEl = document.getElementById("status");
+const setStatus = (t) => { statusEl.textContent = t || ""; };
+// Show any error directly on the page (no console needed)
+window.addEventListener("error", (e) => setStatus("Error: " + e.message));
+window.addEventListener("unhandledrejection", (e) => setStatus("Error: " + (e.reason && e.reason.message || e.reason)));
+
+// ---------- Viewer (no Cesium ion needed) ----------
+const viewer = new Cesium.Viewer("cesiumContainer", {
+  baseLayer: false,
+  baseLayerPicker: false,
+  geocoder: false,
+  animation: false,
+  timeline: false,
+  homeButton: false,
+  sceneModePicker: false,
+  navigationHelpButton: false,
+  fullscreenButton: true,
+  infoBox: false,
+  selectionIndicator: false,
+  requestRenderMode: true,
+  maximumRenderTimeChange: Infinity
+});
+const scene = viewer.scene;
+const RM = { measuring: false, fx: false, flying: false, nav: 0 };
+function updateRenderMode() { scene.requestRenderMode = !(RM.measuring || RM.fx || RM.flying || RM.nav > 0); scene.requestRender(); }
+scene.globe.depthTestAgainstTerrain = true;      // needed for correct picking/measuring
+scene.globe.baseColor = Cesium.Color.fromCssColorString("#cfd3d8");
+viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+
+// ---------- Imagery ----------
+const rectangle = Cesium.Rectangle.fromDegrees(...CONFIG.rectangle);
+function makeImagery(url) {
+  return new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({
+    url,
+    minimumLevel: 8,
+    maximumLevel: 17,
+    tilingScheme: new Cesium.GeographicTilingScheme({ numberOfLevelZeroTilesX: 2, numberOfLevelZeroTilesY: 1 }),
+    rectangle,
+    credit: "© swisstopo"
+  }));
+}
+const imagery = { aerial: makeImagery(CONFIG.imagery.aerial), map: makeImagery(CONFIG.imagery.map) };
+imagery.map.show = false;
+[imagery.aerial, imagery.map].forEach((l) =>
+  l.imageryProvider.errorEvent.addEventListener((e) => setStatus("Imagery error: " + e.message))
+);
+viewer.imageryLayers.add(imagery.aerial);
+viewer.imageryLayers.add(imagery.map);
+// Hiking trails: swisstopo WMTS in Web Mercator, drawn on top of the base map (off by default)
+const hiking = new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({
+  url: "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-wanderwege/default/current/3857/{z}/{x}/{y}.png",
+  minimumLevel: 7, maximumLevel: 18, rectangle, credit: "© swisstopo"
+}));
+hiking.show = false;
+viewer.imageryLayers.add(hiking);
+let hikingWarned = false;
+hiking.imageryProvider.errorEvent.addEventListener((e) => {
+  console.error("Hiking trails:", e.message);
+  if (!hikingWarned) { hikingWarned = true; setStatus("Hiking trails: some tiles failed to load"); }
+});
+document.getElementById("chkHiking").addEventListener("change", (e) => { hiking.show = e.target.checked; scene.requestRender(); });
+document.querySelectorAll('input[name="basemap"]').forEach((r) =>
+  r.addEventListener("change", () => {
+    imagery.aerial.show = r.value === "aerial" && r.checked;
+    imagery.map.show = r.value === "map" && r.checked;
+    scene.requestRender();
+  })
+);
+
+// ---------- Performance settings ----------
+const PRESETS = {
+  // Cesium's own defaults: the baseline to compare everything against
+  default:  { globeSSE: 2, bldSSE: 16, vegSSE: 16, cacheMB: 1024, res: 1,    vegMax: 20000, tiles: 100, fxaa: false, dyn: false },
+  // Mild limits: lower resolution and shorter vegetation distance, small quality loss
+  fast:     { globeSSE: 3, bldSSE: 20, vegSSE: 24, cacheMB: 768,  res: 0.75, vegMax: 3000,  tiles: 100, fxaa: false, dyn: true },
+  balanced: { globeSSE: 2, bldSSE: 16, vegSSE: 20, cacheMB: 1024, res: 1,    vegMax: 5000,  tiles: 100, fxaa: false, dyn: true },
+  quality:  { globeSSE: 2, bldSSE: 10, vegSSE: 12, cacheMB: 1024, res: Math.min(window.devicePixelRatio || 1, 1.5), vegMax: 20000, tiles: 200, fxaa: true, dyn: false }
+};
+const SLIDERS = [
+  ["globeSSE", "Terrain/imagery pixel error", 1, 8, 0.5],
+  ["bldSSE", "Buildings pixel error", 4, 48, 2],
+  ["vegSSE", "Vegetation pixel error", 4, 64, 2],
+  ["cacheMB", "Tile memory, MB (half per layer)", 256, 2048, 128],
+  ["res", "Render resolution (×)", 0.5, 1.5, 0.25],
+  ["vegMax", "Hide vegetation above, m (20000 = never)", 500, 20000, 500]
+];
+
+// Which GPU is this? (used only to pick the starting preset)
+let gpu = "unknown";
+try {
+  const gl = document.createElement("canvas").getContext("webgl");
+  const ext = gl && gl.getExtension("WEBGL_debug_renderer_info");
+  if (ext) gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
+} catch (e) {}
+let cfg = { ...PRESETS.default };
+
+// Allow more parallel requests to the swisstopo 3D server (assumes HTTP/2)
+Cesium.RequestScheduler.requestsByServer["3d.geo.admin.ch:443"] = 18;
+
+const tilesets = { buildings: null, vegetation: null, bridges: null, names: null, dsm: null };
+const nameLabels = new Cesium.LabelCollection({ scene });   // swissNAMES3D labels drawn by us from the tiles' metadata
+scene.primitives.add(nameLabels);
+const nameByKey = new Map(), tileKeys = new Map(), seenNameTiles = new WeakSet();
+let namesStyled = false, namesDiag = false;
+const chkTerrain = document.getElementById("chkTerrain");
+const chkBuildings = document.getElementById("chkBuildings");
+const chkVegetation = document.getElementById("chkVegetation");
+const chkDsm = document.getElementById("chkDsm");
+const chkBridges = document.getElementById("chkBridges");
+const chkNames = document.getElementById("chkNames");
+
+function tuneTileset(key, ts) {
+  ts.maximumScreenSpaceError = key === "vegetation" ? cfg.vegSSE : cfg.bldSSE;
+  ts.cacheBytes = (cfg.cacheMB * 1048576) / 2;          // budget shared by two tilesets
+  ts.maximumCacheOverflowBytes = ts.cacheBytes;
+  ts.dynamicScreenSpaceError = cfg.dyn;                 // coarser tiles near the horizon
+}
+function updateVisibility() {
+  const h = viewer.camera.positionCartographic.height;
+  if (tilesets.buildings) tilesets.buildings.show = chkBuildings.checked;
+  if (tilesets.bridges) tilesets.bridges.show = chkBridges.checked;
+  if (tilesets.names) tilesets.names.show = chkNames.checked;
+  nameLabels.show = chkNames.checked;
+  if (tilesets.dsm) tilesets.dsm.show = chkDsm.checked;
+  if (tilesets.vegetation) tilesets.vegetation.show = chkVegetation.checked && (cfg.vegMax >= 20000 || h < cfg.vegMax);
+  scene.requestRender();
+}
+function applySettings() {
+  scene.globe.maximumScreenSpaceError = cfg.globeSSE;
+  scene.globe.tileCacheSize = cfg.tiles;
+  viewer.resolutionScale = cfg.res;
+  scene.postProcessStages.fxaa.enabled = cfg.fxaa;
+  for (const [k, ts] of Object.entries(tilesets)) if (ts) tuneTileset(k, ts);
+  updateVisibility();
+}
+chkBuildings.addEventListener("change", updateVisibility);
+chkVegetation.addEventListener("change", updateVisibility);
+chkDsm.addEventListener("change", updateVisibility);
+chkBridges.addEventListener("change", updateVisibility);
+chkNames.addEventListener("change", updateVisibility);
+viewer.camera.percentageChanged = 0.05;
+viewer.camera.changed.addEventListener(updateVisibility);
+
+// Settings UI
+const presetSel = document.getElementById("preset");
+const sliderUI = {};
+SLIDERS.forEach(([key, label, min, max, step]) => {
+  const box = document.createElement("div"); box.className = "slider";
+  const text = document.createElement("div");
+  const value = document.createElement("b");
+  text.append(label + ": ", value);
+  const input = document.createElement("input");
+  Object.assign(input, { type: "range", min, max, step });
+  input.addEventListener("input", () => { cfg[key] = +input.value; value.textContent = input.value; presetSel.value = presetSel.value; applySettings(); });
+  box.append(text, input);
+  document.getElementById("sliders").append(box);
+  sliderUI[key] = { input, value };
+});
+function syncSliders() {
+  for (const [k, ui] of Object.entries(sliderUI)) { ui.input.value = cfg[k]; ui.value.textContent = cfg[k]; }
+}
+presetSel.value = "default";
+presetSel.addEventListener("change", () => { cfg = { ...PRESETS[presetSel.value] }; syncSliders(); applySettings(); });
+syncSliders();
+applySettings();
+
+// Live statistics
+let frames = 0, lastT = performance.now();
+scene.postRender.addEventListener(() => frames++);
+const statsEl = document.getElementById("stats");
+setInterval(() => {
+  const now = performance.now(), fps = (frames * 1000) / (now - lastT);
+  frames = 0; lastT = now;
+  const b = tilesets.buildings, v = tilesets.vegetation;
+  const mb = ((b ? b.totalMemoryUsageInBytes : 0) + (v ? v.totalMemoryUsageInBytes : 0)) / 1048576;
+  statsEl.textContent =
+    "Frames: " + fps.toFixed(0) + "/s" + (fps < 1 ? " (idle)" : "") +
+    "\nActive requests: " + Cesium.RequestScheduler.statistics.numberOfActiveRequests +
+    "\nBuilding tiles: " + (b ? b.statistics.numberOfTilesWithContentReady : "-") +
+    "\nVegetation tiles: " + (v ? v.statistics.numberOfTilesWithContentReady : "-") +
+    "\nTile memory: " + mb.toFixed(0) + " MB" +
+    "\nCamera height: " + viewer.camera.positionCartographic.height.toFixed(0) + " m" +
+    "\nGPU: " + gpu.slice(0, 42);
+}, 500);
+document.getElementById("btnCopy").addEventListener("click", () => {
+  const text = "Preset: " + presetSel.value + "\nSettings: " + JSON.stringify(cfg) + "\n" + statsEl.textContent;
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+    () => setStatus("Stats copied"), () => setStatus("Copy not possible here"));
+  setTimeout(() => setStatus(""), 2000);
+});
+
+// ---------- Terrain ----------
+let swissTerrain = null;
+const flatTerrain = new Cesium.EllipsoidTerrainProvider();
+chkTerrain.addEventListener("change", () => {
+  viewer.terrainProvider = chkTerrain.checked && swissTerrain ? swissTerrain : flatTerrain;
+  scene.requestRender();
+});
+
+// ---------- Staged loading: terrain + imagery first, then buildings, then vegetation ----------
+const waitUntil = (test, ms) => new Promise((resolve) => {
+  const t0 = performance.now();
+  (function tick() { if (test() || performance.now() - t0 > ms) resolve(); else setTimeout(tick, 200); })();
+});
+async function addTileset(key, url, label) {
+  try {
+    setStatus("Loading " + label + "…");
+    const ts = await Cesium.Cesium3DTileset.fromUrl(url);
+    tilesets[key] = ts;
+    if (key === "names") hookNames(ts);
+    tuneTileset(key, ts);
+    scene.primitives.add(ts);
+    updateVisibility();
+  } catch (e) {
+    console.error(label, e);
+    setStatus(label + " failed: " + (e.message || e));
+  }
+}
+(async () => {
+  try {
+    setStatus("Loading terrain…");
+    swissTerrain = await Cesium.CesiumTerrainProvider.fromUrl(CONFIG.terrain);
+    if (chkTerrain.checked) viewer.terrainProvider = swissTerrain;
+    scene.requestRender();
+  } catch (e) { console.error(e); setStatus("Terrain failed: " + (e.message || e)); }
+  await waitUntil(() => scene.globe.tilesLoaded, 10000);
+  await addTileset("buildings", CONFIG.buildings, "buildings");
+  await waitUntil(() => tilesets.buildings && tilesets.buildings.tilesLoaded, 10000);
+  await addTileset("bridges", CONFIG.bridges, "bridges");
+  await waitUntil(() => tilesets.bridges && tilesets.bridges.tilesLoaded, 8000);
+  if (chkVegetation.checked) {
+    await addTileset("vegetation", CONFIG.vegetation, "vegetation");
+    await waitUntil(() => tilesets.vegetation && tilesets.vegetation.tilesLoaded, 8000);
+  }
+  await addTileset("names", CONFIG.names, "place names");
+  if (/^Loading/.test(statusEl.textContent)) setStatus("");
+})();
+let vegLoading = false;                      // vegetation is loaded the first time it is switched on
+chkVegetation.addEventListener("change", () => {
+  if (!chkVegetation.checked || tilesets.vegetation || vegLoading) return;
+  vegLoading = true;
+  addTileset("vegetation", CONFIG.vegetation, "vegetation").then(() => { if (/^Loading/.test(statusEl.textContent)) setStatus(""); });
+});
+
+// DSM mesh (demo): downloaded the first time it is switched on; the button next to it flies there
+let dsmLoading = null;
+function loadDsm() {
+  if (tilesets.dsm) return Promise.resolve(tilesets.dsm);
+  if (!dsmLoading) {
+    dsmLoading = addTileset("dsm", CONFIG.dsm, "DSM mesh").then(() => {
+      dsmLoading = null;
+      if (/^Loading/.test(statusEl.textContent)) setStatus("");
+      return tilesets.dsm;
+    });
+  }
+  return dsmLoading;
+}
+chkDsm.addEventListener("change", () => { if (chkDsm.checked) loadDsm(); });
+document.getElementById("btnDsmZoom").addEventListener("click", async () => {
+  chkDsm.checked = true;
+  const ts = await loadDsm();
+  if (!ts) return;                                   // loading failed: the status box shows why
+  updateVisibility();
+  const bs = ts.boundingSphere, done = () => { RM.nav--; updateRenderMode(); };
+  RM.nav++; updateRenderMode();
+  viewer.camera.flyToBoundingSphere(bs, {
+    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-35), Math.max(bs.radius * 2.2, 150)),
+    duration: 2.5, complete: done, cancel: done
+  });
+});
+
+// ---------- Live weather: MeteoSwiss SwissMetNet stations ----------
+const WX = {
+  now: "https://data.geo.admin.ch/ch.meteoschweiz.messwerte-aktuell/VQHA80.csv",        // all stations, updated every 10 min
+  stations: "https://data.geo.admin.ch/ch.meteoschweiz.ogd-smn/ogd-smn_meta_stations.csv"
+};
+const WX_PARAMS = {
+  tre200s0: ["Temperature", "°C"], ure200s0: ["Humidity", "%"], rre150z0: ["Precipitation (10 min)", "mm"],
+  fu3010z0: ["Wind speed", "km/h"], fu3010z1: ["Gust", "km/h"], dkl010z0: ["Wind direction", "°"],
+  sre000z0: ["Sunshine (10 min)", "min"], gre000z0: ["Global radiation", "W/m²"], tde200s0: ["Dew point", "°C"],
+  prestas0: ["Pressure (station)", "hPa"], pp0qnhs0: ["Pressure QNH", "hPa"], pp0qffs0: ["Pressure QFF", "hPa"]
+};
+const wxSource = new Cesium.CustomDataSource("weather");
+viewer.dataSources.add(wxSource);
+const chkWx = document.getElementById("chkWx");
+const wxInfo = document.getElementById("wxInfo");
+chkWx.addEventListener("change", () => { wxSource.show = chkWx.checked; scene.requestRender(); });
+
+async function fetchText(url) {
+  const r = await fetch(url, { cache: "no-cache" });     // always revalidate: we want the latest file
+  if (!r.ok) throw new Error(url.split("/").pop() + ": HTTP " + r.status);
+  const buf = await r.arrayBuffer();
+  let t = new TextDecoder("utf-8").decode(buf);
+  if (t.includes("\uFFFD")) t = new TextDecoder("windows-1252").decode(buf);
+  return t.replace(/^\uFEFF/, "");
+}
+function splitRow(line, sep) {
+  const out = []; let cur = "", q = false;
+  for (const ch of line) {
+    if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ""; } else cur += ch;
+  }
+  out.push(cur); return out.map((x) => x.trim());
+}
+// Returns { header: [...], rows: [[...]] } starting at the first line accepted by isHeader
+function parseTable(text, isHeader) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const i = lines.findIndex((l) => isHeader(l));
+  if (i < 0) throw new Error("Unexpected file format");
+  const sep = (lines[i].match(/;/g) || []).length >= (lines[i].match(/,/g) || []).length ? ";" : ",";
+  return { header: splitRow(lines[i], sep), rows: lines.slice(i + 1).map((l) => splitRow(l, sep)) };
+}
+function tempColor(t) {
+  const f = Math.min(1, Math.max(0, (t + 15) / 50));
+  return Cesium.Color.fromHsl((1 - f) * 0.66, 0.9, 0.5);
+}
+
+let wxStations = null;
+let wxLatest = [];
+async function refreshWeather() {
+  try {
+    if (!wxStations) {
+      const m = parseTable(await fetchText(WX.stations), (l) => /station_abbr/i.test(l));
+      const col = (re) => m.header.findIndex((h) => re.test(h));
+      const c = { abbr: col(/station_abbr/i), name: col(/station_name/i), lat: col(/wgs84_lat/i), lon: col(/wgs84_lon/i) };
+      if (Object.values(c).some((v) => v < 0)) throw new Error("Unexpected station columns: " + m.header.join(", "));
+      wxStations = {};
+      m.rows.forEach((r) => { if (r[c.abbr]) wxStations[r[c.abbr]] = { name: r[c.name], lat: +r[c.lat], lon: +r[c.lon] }; });
+    }
+    const d = parseTable(await fetchText(WX.now), (l) => /^station/i.test(l) && l.split(";").length > 4);
+    const iT = d.header.indexOf("tre200s0");
+    let n = 0, stamp = "";
+    wxSource.entities.removeAll();
+    const latest = [];
+    const num = (r, id) => { const i = d.header.indexOf(id); return i >= 0 ? parseFloat(r[i]) : NaN; };
+    d.rows.forEach((r) => {
+      const st = wxStations[r[0]];
+      if (!st || !isFinite(st.lat) || !isFinite(st.lon)) return;
+      const temp = iT >= 0 ? parseFloat(r[iT]) : NaN;
+      const rows = [];
+      d.header.forEach((h, i) => {
+        if (i < 2 || r[i] === "" || r[i] === "-") return;
+        const [label, unit] = WX_PARAMS[h] || [h, ""];
+        rows.push([label, r[i] + (unit ? " " + unit : "")]);
+      });
+      const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(r[1] || "");
+      if (m) { const dt = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]));
+               stamp = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+               rows.push(["Measured at", dt.toLocaleString()]); }
+      const ent = wxSource.entities.add({
+        name: st.name + " (" + r[0] + ")",
+        position: Cesium.Cartesian3.fromDegrees(st.lon, st.lat, 30),
+        point: { pixelSize: 10, color: isNaN(temp) ? Cesium.Color.GRAY : tempColor(temp),
+                 outlineColor: Cesium.Color.WHITE, outlineWidth: 2,
+                 heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+                 disableDepthTestDistance: 5000, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 400000) },
+        label: isNaN(temp) ? undefined : { text: temp.toFixed(1) + " °C", font: "13px sans-serif", showBackground: true,
+                 backgroundColor: Cesium.Color.BLACK.withAlpha(0.65), pixelOffset: new Cesium.Cartesian2(0, -18),
+                 heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, disableDepthTestDistance: 5000,
+                 distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 150000) }
+      });
+      ent.wx = { rows };
+      latest.push({ name: st.name, lat: st.lat, lon: st.lon, temp, precip: num(r, "rre150z0"), ws: num(r, "fu3010z0"), wd: num(r, "dkl010z0"), hum: num(r, "ure200s0"), dew: num(r, "tde200s0"), sun: num(r, "sre000z0"), rad: num(r, "gre000z0") });
+      n++;
+    });
+    wxLatest = latest;
+    wxInfo.textContent = n + " stations" + (stamp ? ", measured " + stamp : "") + " (updates every 10 min)";
+    scene.requestRender();
+  } catch (e) {
+    console.error(e);
+    wxInfo.textContent = "Weather failed: " + (e.message || e);
+  }
+}
+// Refresh shortly after xx:x9, as MeteoSwiss recommends for automatic queries
+function scheduleWeather() {
+  const now = new Date(), next = new Date(now);
+  next.setSeconds(30, 0);
+  const add = (9 - (now.getMinutes() % 10) + 10) % 10;
+  next.setMinutes(now.getMinutes() + add);
+  if (next <= now) next.setMinutes(next.getMinutes() + 10);
+  setTimeout(() => { refreshWeather(); scheduleWeather(); }, next - now);
+}
+refreshWeather();
+scheduleWeather();
+
+// ---------- Weather effect: rain / snow around the camera ----------
+// Own simple particle system: billboards in a box that follows the camera.
+// Particle positions are kept in local east/north/up metres around the camera and converted to world coordinates every frame.
+const fx = { active: false, kind: null, intensity: 0, vx: 0, vy: 0, lastGround: 0, last: performance.now(), pools: {} };
+const fxSel = document.getElementById("fxSel");
+const fxInt = document.getElementById("fxInt");
+const fxStatus = document.getElementById("fxStatus");
+function makeImage(w, h, draw) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d")); return c.toDataURL();
+}
+const snowImg = makeImage(32, 32, (g) => {
+  const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.4, "rgba(255,255,255,.8)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+});
+const rainImg = makeImage(4, 64, (g) => {
+  const gr = g.createLinearGradient(0, 0, 0, 64);
+  gr.addColorStop(0, "rgba(200,220,245,0)"); gr.addColorStop(1, "rgba(200,220,245,1)");
+  g.fillStyle = gr; g.fillRect(1, 0, 2, 64);
+});
+const FX = {
+  rain: { n: 6000, image: rainImg, fall: 25, alpha: 0.9 },
+  snow: { n: 5500, image: snowImg, fall: 5, alpha: 0.95 }
+};
+const FX_HALF = 50, FX_TOP = 60, FX_BOTTOM = -25;     // box size in metres around the camera
+const rnd = (a, b) => a + Math.random() * (b - a);
+function makePool(kind) {
+  const c = FX[kind], coll = new Cesium.BillboardCollection({ scene }), items = [];
+  for (let i = 0; i < c.n; i++) {
+    const size = rnd(5, 11);
+    const b = coll.add({
+      image: c.image, show: false, position: Cesium.Cartesian3.ZERO,
+      width: kind === "snow" ? size : 4, height: kind === "snow" ? size : 40,
+      color: Cesium.Color.WHITE.withAlpha(c.alpha)
+    });
+    items.push({ b, x: rnd(-FX_HALF, FX_HALF), y: rnd(-FX_HALF, FX_HALF), z: rnd(FX_BOTTOM, FX_TOP), k: rnd(0.8, 1.2) });
+  }
+  scene.primitives.add(coll);
+  return { coll, items };
+}
+const fxMat = new Cesium.Matrix4(), fxLocal = new Cesium.Cartesian3(), fxWorld = new Cesium.Cartesian3();
+scene.preUpdate.addEventListener(() => {
+  if (!fx.active) return;
+  const pool = fx.pools[fx.kind]; if (!pool) return;
+  const now = performance.now(), dt = Math.min(0.1, (now - fx.last) / 1000); fx.last = now;
+  const c = FX[fx.kind], count = Math.round(c.n * fx.intensity), span = FX_TOP - FX_BOTTOM;
+  Cesium.Transforms.eastNorthUpToFixedFrame(viewer.camera.positionWC, undefined, fxMat);
+  const items = pool.items;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], on = i < count;
+    if (it.b.show !== on) it.b.show = on;
+    if (!on) continue;
+    it.z -= c.fall * it.k * dt; it.x += fx.vx * dt; it.y += fx.vy * dt;
+    if (it.z < FX_BOTTOM) { it.z += span; it.x = rnd(-FX_HALF, FX_HALF); it.y = rnd(-FX_HALF, FX_HALF); }
+    if (it.x > FX_HALF) it.x -= 2 * FX_HALF; else if (it.x < -FX_HALF) it.x += 2 * FX_HALF;
+    if (it.y > FX_HALF) it.y -= 2 * FX_HALF; else if (it.y < -FX_HALF) it.y += 2 * FX_HALF;
+    fxLocal.x = it.x; fxLocal.y = it.y; fxLocal.z = it.z;
+    it.b.position = Cesium.Matrix4.multiplyByPoint(fxMat, fxLocal, fxWorld);
+  }
+});
+function applyEffect(kind, intensity, windMs, towardRad) {
+  fx.vx = Math.sin(towardRad) * windMs; fx.vy = Math.cos(towardRad) * windMs;
+  const on = !!kind && intensity > 0;
+  if (on) { fx.kind = kind; fx.intensity = intensity; }
+  ["rain", "snow"].forEach((k) => {
+    const show = on && k === kind;
+    if (show && !fx.pools[k]) fx.pools[k] = makePool(k);
+    if (fx.pools[k]) fx.pools[k].coll.show = show;
+  });
+  if (on !== fx.active) {
+    fx.active = on; RM.fx = on; fx.last = performance.now();
+    updateRenderMode();
+  }
+}
+function nearestStation(cart) {
+  const lat = Cesium.Math.toDegrees(cart.latitude), lon = Cesium.Math.toDegrees(cart.longitude);
+  let best = null, bd = 60;                       // only stations within 60 km count
+  wxLatest.forEach((st) => {
+    const dx = (st.lon - lon) * Math.cos((lat * Math.PI) / 180) * 111.32, dy = (st.lat - lat) * 110.57;
+    const dist = Math.hypot(dx, dy);
+    if (dist < bd) { bd = dist; best = { ...st, dist }; }
+  });
+  return best;
+}
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+function fxTick() {
+  const cart = viewer.camera.positionCartographic;
+  const g = scene.globe.getHeight(cart);
+  if (g !== undefined) fx.lastGround = g;              // terrain can be unavailable for a moment while tiles load
+  const aboveGround = Math.max(0, cart.height - fx.lastGround);
+  const fade = clamp01((6000 - aboveGround) / 3000);   // full strength below 3000 m, gone at 6000 m above ground
+  const near = conditionsAt(cart);
+  updateAtmosphere(near);
+  let kind = null, inten = 0, msg = "";
+  if (fxSel.value === "auto") {
+    if (!near) msg = "No station within 60 km of the camera.";
+    else if (!(near.precip > 0)) msg = near.name + " (" + near.dist.toFixed(0) + " km): no precipitation.";
+    else {
+      kind = near.temp < 1.5 ? "snow" : "rain";
+      inten = clamp01(0.3 + near.precip / 1.5);
+      msg = near.name + " (" + near.dist.toFixed(0) + " km): " + near.precip + " mm/10 min, " + near.temp + " °C → " + kind;
+    }
+  } else if (fxSel.value === "rain" || fxSel.value === "snow") {
+    kind = fxSel.value; inten = +fxInt.value; msg = "Manual " + kind + ".";
+  } else msg = "Effect off.";
+  if (kind) msg += " [" + Math.round(inten * fade * 100) + "% strength, camera " + Math.round(aboveGround) + " m above ground]";
+  if (kind && fade <= 0) msg += " Camera too high: effect hidden above about 6000 m.";
+  const wind = near && isFinite(near.ws) && isFinite(near.wd) ? Math.min(15, (near.ws / 3.6) * 0.5) : 0;
+  const toward = near && isFinite(near.wd) ? ((near.wd + 180) * Math.PI) / 180 : 0;
+  applyEffect(kind, inten * fade, wind, toward);
+  fxStatus.textContent = msg;
+}
+setInterval(fxTick, 1000);
+fxSel.addEventListener("change", fxTick);
+
+// ---------- Forecast, live atmosphere, clouds and sun ----------
+const chkAtmo = document.getElementById("chkAtmo");
+const chkClouds = document.getElementById("chkClouds");
+const chkSun = document.getElementById("chkSun");
+const fcTime = document.getElementById("fcTime");
+const fcLbl = document.getElementById("fcLbl");
+const atmoInfo = document.getElementById("atmoInfo");
+const FOG0 = scene.fog.density, LIGHT0 = scene.light.intensity;
+const ATMO_TOL = { fog: FOG0 * 0.01, bright: 0.005, sat: 0.005, light: 0.01, shade: 0.01 };
+const atmo = { fog: FOG0, bright: 0, sat: 0, light: LIGHT0, shade: 1 };   // current (smoothed) values
+let atmoText = "", cloudText = "", cloudError = "";
+
+// Forecast grid over Switzerland (Open-Meteo serves the MeteoSwiss ICON model for these points)
+const CLOUD_PTS = [];
+[45.9, 46.4, 46.9, 47.4, 47.8].forEach((lat) => [6.0, 6.75, 7.5, 8.25, 9.0, 9.75, 10.5].forEach((lon) => CLOUD_PTS.push({ lat, lon })));
+let fc = null;          // { times: [ms], pts: [{ low, mid, high, precip, temp, hum, dew, ws, wd }] }
+let fcOffset = 0;       // hours ahead of now; 0 = live
+
+const hourLabel = () => new Date(Date.now() + fcOffset * 3600e3).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function fcIndex() {    // forecast hour closest to the selected time
+  const target = Date.now() + fcOffset * 3600e3;
+  let idx = 0;
+  fc.times.forEach((t, i) => { if (Math.abs(t - target) < Math.abs(fc.times[idx] - target)) idx = i; });
+  return idx;
+}
+function nearestPoint(cart) {
+  const lat = Cesium.Math.toDegrees(cart.latitude), lon = Cesium.Math.toDegrees(cart.longitude);
+  let best = null, bd = 150;
+  CLOUD_PTS.forEach((pt, i) => {
+    const d = Math.hypot((pt.lon - lon) * Math.cos((lat * Math.PI) / 180) * 111.32, (pt.lat - lat) * 110.57);
+    if (d < bd) { bd = d; best = { idx: i, dist: d }; }
+  });
+  return best;
+}
+// Conditions at the camera: live station now, model forecast for later hours
+function conditionsAt(cart) {
+  if (fcOffset === 0 || !fc) return nearestStation(cart);
+  const n = nearestPoint(cart);
+  if (!n) return null;
+  const k = fcIndex(), p = fc.pts[n.idx], v = (a) => (a[k] === null || a[k] === undefined ? NaN : a[k]);
+  const cl = (v(p.low) || 0) / 100, cm = (v(p.mid) || 0) / 100, ch = (v(p.high) || 0) / 100;
+  return { name: "ICON forecast", dist: n.dist, forecast: true, cloud: 1 - (1 - cl) * (1 - cm) * (1 - ch),
+           temp: v(p.temp), dew: v(p.dew), hum: v(p.hum), ws: v(p.ws), wd: v(p.wd), precip: (v(p.precip) || 0) / 6 };   // mm/h -> mm/10 min
+}
+function renderAtmoInfo() {
+  atmoInfo.textContent = [chkAtmo.checked ? (atmoText || "No data near the camera.") : "", chkClouds.checked ? cloudText : ""]
+    .filter(Boolean).join("\n");
+}
+
+// Haze from humidity and dew point, dull sky from sunshine, cloud cover and rain
+function updateAtmosphere(near) {
+  let t = { fog: FOG0, bright: 0, sat: 0, light: LIGHT0, shade: 1 };
+  atmoText = "";
+  if (chkAtmo.checked && near) {
+    const spread = isFinite(near.temp) && isFinite(near.dew) ? near.temp - near.dew : 10;
+    const humHaze = isFinite(near.hum) ? clamp01((near.hum - 85) / 15) * 0.7 : 0;
+    let haze = Math.max(clamp01((4 - spread) / 4), humHaze);       // 1 = air close to saturation
+    if (isFinite(near.ws) && near.ws > 15) haze *= 0.5;            // wind clears the air
+    const wet = near.precip > 0 ? 1 : 0;
+    let over;
+    if (near.forecast) over = Math.max(wet, near.cloud * 0.9);     // model cloud cover
+    else {
+      const dayLit = isFinite(near.rad) && near.rad > 10;          // radiation measured: sun is up
+      const sunny = dayLit && isFinite(near.sun) ? clamp01(near.sun / 10) : 0.5;
+      over = Math.max(wet, dayLit ? 1 - sunny : 0.5 * haze);
+    }
+    t = { fog: FOG0 + haze * 3e-3 + wet * 1e-3 + over * 3e-4, bright: -0.7 * over, sat: -0.8 * over,
+          light: LIGHT0 * (1 - 0.6 * over), shade: 1 - 0.5 * over };
+    atmoText = near.name + " (" + near.dist.toFixed(0) + " km" + (near.forecast ? ", " + hourLabel() : "") + "): haze " +
+               Math.round(haze * 100) + "%, overcast " + Math.round(over * 100) + "%";
+  }
+  let changed = false, shadeChanged = false;
+  for (const k of Object.keys(atmo)) {
+    const d = t[k] - atmo[k];
+    if (d === 0) continue;
+    atmo[k] = Math.abs(d) <= ATMO_TOL[k] ? t[k] : atmo[k] + d * 0.3;   // ease towards the target
+    changed = true; if (k === "shade") shadeChanged = true;
+  }
+  if (changed) {
+    scene.fog.density = atmo.fog;
+    scene.skyAtmosphere.brightnessShift = atmo.bright; scene.skyAtmosphere.saturationShift = atmo.sat;
+    scene.globe.atmosphereBrightnessShift = atmo.bright; scene.globe.atmosphereSaturationShift = atmo.sat;
+    scene.light.intensity = atmo.light;
+    if (shadeChanged) applyClouds(); else scene.requestRender();
+  }
+  // cloud cover of the nearest forecast point, for the info text
+  cloudText = cloudError;
+  if (!cloudText) {
+    const n = fc && nearestPoint(viewer.camera.positionCartographic);
+    if (n) {
+      const k = fcIndex(), p = fc.pts[n.idx];
+      cloudText = "Clouds (" + hourLabel() + "): low " + (p.low[k] ?? 0) + "%, mid " + (p.mid[k] ?? 0) + "%, high " + (p.high[k] ?? 0) + "%";
+    } else cloudText = fc ? "" : "Loading forecast…";
+  }
+  renderAtmoInfo();
+}
+chkAtmo.addEventListener("change", fxTick);
+
+// Clouds: soft billboard sprites in three layers, shown according to the forecast cloud cover
+let cseed = 20261124;
+const rand = () => {                                // small seeded random generator: same layout every time
+  cseed = (cseed + 0x6D2B79F5) | 0;
+  let t = Math.imul(cseed ^ (cseed >>> 15), 1 | cseed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const puffUrl = makeImage(128, 64, (g) => {
+  for (let i = 0; i < 10; i++) {
+    const cx = 24 + (i / 9) * 80 + (rand() - 0.5) * 10, cy = 34 + (rand() - 0.5) * 14, r = 16 + rand() * 12;
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+    gr.addColorStop(0, "rgba(255,255,255,.85)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
+  }
+});
+const LAYERS = [
+  { h: 2200, spread: 700,  n: 20, w: [4500, 9000],   alpha: 0.60, grey: 0.9 },    // low
+  { h: 4800, spread: 900,  n: 14, w: [6500, 11500],  alpha: 0.50, grey: 1 },      // mid
+  { h: 8500, spread: 1200, n: 10, w: [10000, 17000], alpha: 0.35, grey: 1 }       // high
+];
+let cloudColl = null, puffs = [];
+function buildClouds() {
+  cloudColl = new Cesium.BillboardCollection({ scene });
+  CLOUD_PTS.forEach((pt, ci) => LAYERS.forEach((L, li) => {
+    for (let i = 0; i < L.n; i++) {
+      const w = L.w[0] + rand() * (L.w[1] - L.w[0]);
+      const b = cloudColl.add({
+        image: puffUrl, show: false, sizeInMeters: true, width: w, height: w * 0.5,
+        position: Cesium.Cartesian3.fromDegrees(pt.lon + (rand() - 0.5) * 0.8, pt.lat + (rand() - 0.5) * 0.55, L.h + (rand() - 0.5) * L.spread),
+        translucencyByDistance: new Cesium.NearFarScalar(800, 0, 4000, 1)     // fade out when very close
+      });
+      puffs.push({ b, ci, li, u: rand() });
+    }
+  }));
+  scene.primitives.add(cloudColl);
+}
+function applyClouds() {
+  if (!fc) return;
+  if (!cloudColl && chkClouds.checked) buildClouds();
+  if (!cloudColl) return;
+  const k = fcIndex();
+  for (const p of puffs) {
+    const L = LAYERS[p.li], pt = fc.pts[p.ci];
+    const cover = (p.li === 0 ? pt.low : p.li === 1 ? pt.mid : pt.high)[k] || 0;
+    const on = chkClouds.checked && p.u < Math.min(1, (cover / 100) * 1.25);   // slightly boosted: sprites are see-through
+    p.b.show = on;
+    if (on) { const g = L.grey * atmo.shade; p.b.color = new Cesium.Color(g, g, g, L.alpha * (0.6 + 0.4 * cover / 100)); }
+  }
+  scene.requestRender();
+}
+chkClouds.addEventListener("change", () => { if (chkClouds.checked) ensureForecast(); applyClouds(); renderAtmoInfo(); });
+
+async function refreshClouds() {
+  try {
+    const vars = ["cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "precipitation", "temperature_2m",
+                  "relative_humidity_2m", "dew_point_2m", "wind_speed_10m", "wind_direction_10m"];
+    const url = "https://api.open-meteo.com/v1/forecast?latitude=" + CLOUD_PTS.map((p) => p.lat).join(",") +
+      "&longitude=" + CLOUD_PTS.map((p) => p.lon).join(",") + "&hourly=" + vars.join(",") +
+      "&models=meteoswiss_icon_seamless&forecast_days=3&timezone=GMT";
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("Open-Meteo: HTTP " + r.status);
+    let data = await r.json();
+    if (!Array.isArray(data)) data = [data];
+    if (data.length !== CLOUD_PTS.length) throw new Error("unexpected response");
+    fc = {
+      times: data[0].hourly.time.map((t) => Date.parse(t + "Z")),
+      pts: data.map((d) => ({ low: d.hourly.cloud_cover_low, mid: d.hourly.cloud_cover_mid, high: d.hourly.cloud_cover_high,
+        precip: d.hourly.precipitation, temp: d.hourly.temperature_2m, hum: d.hourly.relative_humidity_2m,
+        dew: d.hourly.dew_point_2m, ws: d.hourly.wind_speed_10m, wd: d.hourly.wind_direction_10m }))
+    };
+    cloudError = "";
+    applyClouds();
+    fxTick();
+  } catch (e) {
+    console.error(e);
+    cloudError = "Forecast failed: " + (e.message || e);
+    renderAtmoInfo();
+  }
+}
+let forecastRequested = false;             // the forecast is only downloaded when clouds or the time slider need it
+function ensureForecast() {
+  if (forecastRequested) return;
+  forecastRequested = true;
+  refreshClouds();
+  setInterval(refreshClouds, 30 * 60 * 1000);
+}
+
+// Real sun: day/night lighting at the selected time
+const chkShadows = document.getElementById("chkShadows");
+viewer.shadowMap.size = 2048;             // moderate quality: shadows are costly on weak GPUs
+viewer.shadowMap.softShadows = false;
+viewer.shadowMap.maximumDistance = 4000;  // only shadows within 4 km of the camera
+viewer.shadowMap.darkness = 0.5;
+function sunUpdate() {
+  scene.globe.enableLighting = chkSun.checked;
+  viewer.shadows = chkShadows.checked;
+  viewer.terrainShadows = chkShadows.checked ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.RECEIVE_ONLY;
+  if (chkSun.checked || chkShadows.checked) viewer.clock.currentTime = Cesium.JulianDate.fromDate(new Date(Date.now() + fcOffset * 3600e3));
+  scene.requestRender();
+}
+chkSun.addEventListener("change", sunUpdate);
+chkShadows.addEventListener("change", sunUpdate);
+
+// Time slider: 0 = live, 1..48 = hours ahead (model forecast)
+function fcLabel() {
+  fcLbl.textContent = fcOffset === 0 ? "Now (live stations, clouds from the current model hour)"
+    : new Date(Date.now() + fcOffset * 3600e3).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) +
+      " (+" + fcOffset + " h, ICON forecast)";
+}
+fcTime.addEventListener("input", () => {
+  ensureForecast();
+  fcOffset = +fcTime.value;
+  fcLabel();
+  wxSource.show = chkWx.checked && fcOffset === 0;      // station markers show live values only
+  sunUpdate(); applyClouds(); fxTick();
+});
+
+// ---------- swissNAMES3D: labels drawn from the tiles' feature metadata ----------
+// The tileset has no visible text of its own: each feature carries text, type, font size, distance limit and position.
+function addNameTile(tile) {
+  const content = tile.content, n = content && content.featuresLength;
+  if (!n) return false;
+  const keys = [];
+  for (let i = 0; i < n; i++) {
+    const f = content.getFeature(i);
+    if (!f) continue;
+    const ids = f.getPropertyIds();
+    const g = (name) => { const id = ids.find((x) => x.toLowerCase() === name.toLowerCase()); return id === undefined ? undefined : f.getProperty(id); };
+    const text = g("text"), lon = +g("longitude"), lat = +g("latitude");
+    if (!text || !isFinite(lon) || !isFinite(lat)) {
+      if (!namesDiag) { namesDiag = true; setStatus("Place names: unexpected properties: " + ids.join(", ")); }
+      continue;
+    }
+    const key = String(g("sourceId") ?? text + "|" + lon + "|" + lat);
+    let entry = nameByKey.get(key);
+    if (!entry) {
+      const gh = +g("groundHeight"), lh = +g("labelHeight"), ho = +g("heightOffset");
+      const above = Math.min(2000, Math.max(5, isFinite(lh) && isFinite(gh) ? lh - gh : isFinite(ho) ? ho : 20));
+      const size = Math.min(22, Math.max(11, +g("fontSize") || 14));
+      const maxD = +g("maxDistance") > 0 ? +g("maxDistance") : 30000;
+      const rows = [["Name", text], ["Type", g("type")], ["Tier", g("tier")], ["Source ID", g("sourceId")]].filter(([, v]) => v !== undefined && v !== null && v !== "");
+      entry = {
+        tiles: new Set(),
+        label: nameLabels.add({
+          position: Cesium.Cartesian3.fromDegrees(lon, lat, above),
+          heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+          text: String(text), font: "600 " + size + "px sans-serif",
+          fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, maxD),
+          disableDepthTestDistance: 3000,
+          id: { nameRows: rows }
+        })
+      };
+      nameByKey.set(key, entry);
+    }
+    entry.tiles.add(tile); keys.push(key);
+  }
+  tileKeys.set(tile, keys);
+  if (keys.length) scene.requestRender();
+  return keys.length > 0;
+}
+function hookNames(ts) {
+  ts.tileVisible.addEventListener((tile) => {
+    if (seenNameTiles.has(tile)) return;
+    try {
+      if (addNameTile(tile)) {
+        seenNameTiles.add(tile);
+        if (!namesStyled) { namesStyled = true; ts.style = new Cesium.Cesium3DTileStyle({ show: false }); }   // hide the tiles' own geometry: labels replace it
+      }
+    } catch (e) { console.error(e); if (!namesDiag) { namesDiag = true; setStatus("Place names failed: " + (e.message || e)); } }
+  });
+  ts.tileUnload.addEventListener((tile) => {
+    (tileKeys.get(tile) || []).forEach((k) => {
+      const e = nameByKey.get(k);
+      if (!e) return;
+      e.tiles.delete(tile);
+      if (!e.tiles.size) { nameLabels.remove(e.label); nameByKey.delete(k); }
+    });
+    tileKeys.delete(tile); seenNameTiles.delete(tile);
+    scene.requestRender();
+  });
+}
+
+// ---------- Place search (swisstopo SearchServer) ----------
+const searchBox = document.getElementById("searchBox");
+const searchResults = document.getElementById("searchResults");
+const SEARCH_URL = "https://api3.geo.admin.ch/rest/services/ech/SearchServer";
+let searchTimer = null, searchSeq = 0, searchEntity = null;
+function resultCoords(a) {
+  let lon = parseFloat(a.lon), lat = parseFloat(a.lat);
+  if (!isFinite(lon) || !isFinite(lat)) {                      // fallback: pick lon/lat out of x/y
+    const x = parseFloat(a.x), y = parseFloat(a.y);
+    if (x >= 5 && x <= 11 && y >= 45 && y <= 48.5) { lon = x; lat = y; }
+    else if (y >= 5 && y <= 11 && x >= 45 && x <= 48.5) { lon = y; lat = x; }
+  }
+  return isFinite(lon) && isFinite(lat) ? { lon, lat } : null;
+}
+async function flyToPlace(lon, lat, origin, name) {
+  let ground = 600;
+  try {
+    if (swissTerrain) {
+      const [c] = await Cesium.sampleTerrainMostDetailed(swissTerrain, [Cesium.Cartographic.fromDegrees(lon, lat)]);
+      if (isFinite(c.height)) ground = c.height;
+    }
+  } catch (e) { console.error(e); }
+  const range = { zipcode: 3500, gg25: 6000, district: 25000, kantone: 70000, gazetteer: 900, address: 350, parcel: 350 }[origin] || 1500;
+  if (searchEntity) viewer.entities.remove(searchEntity);
+  searchEntity = viewer.entities.add({
+    position: Cesium.Cartesian3.fromDegrees(lon, lat, ground),
+    point: { pixelSize: 10, color: Cesium.Color.fromCssColorString("#d8232a"), outlineColor: Cesium.Color.WHITE, outlineWidth: 2,
+             heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+    label: { text: name, font: "13px sans-serif", showBackground: true, backgroundColor: Cesium.Color.BLACK.withAlpha(0.7),
+             pixelOffset: new Cesium.Cartesian2(0, -18), heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+             disableDepthTestDistance: Number.POSITIVE_INFINITY }
+  });
+  RM.flying = true; updateRenderMode();                        // flights need continuous rendering
+  const done = () => { RM.flying = false; updateRenderMode(); };
+  viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(lon, lat, ground), 1), {
+    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-35), range), duration: 2.5, complete: done, cancel: done
+  });
+}
+function showResults(list) {
+  searchResults.replaceChildren();
+  const items = list.map((r) => ({ a: r.attrs || {} })).map(({ a }) => ({ a, c: resultCoords(a) })).filter((x) => x.c);
+  if (!items.length) { const p = document.createElement("p"); p.className = "hint"; p.textContent = "No results."; searchResults.append(p); return; }
+  items.forEach(({ a, c }) => {
+    const label = String(a.label || a.detail || "").replace(/<[^>]*>/g, "");     // the service returns HTML; keep text only
+    const btn = document.createElement("button");
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      searchResults.replaceChildren();
+      searchBox.value = label;
+      flyToPlace(c.lon, c.lat, a.origin, label);
+    });
+    searchResults.append(btn);
+  });
+}
+async function doSearch(q) {
+  const my = ++searchSeq;
+  try {
+    const r = await fetch(SEARCH_URL + "?type=locations&sr=4326&limit=8&searchText=" + encodeURIComponent(q));
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    if (my === searchSeq) showResults(data.results || []);
+  } catch (e) {
+    console.error(e);
+    if (my === searchSeq) { searchResults.replaceChildren(); const p = document.createElement("p"); p.className = "hint"; p.textContent = "Search failed: " + (e.message || e); searchResults.append(p); }
+  }
+}
+searchBox.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = searchBox.value.trim();
+  if (q.length < 2) {
+    searchSeq++; searchResults.replaceChildren();
+    if (!q && searchEntity) { viewer.entities.remove(searchEntity); searchEntity = null; scene.requestRender(); }
+    return;
+  }
+  searchTimer = setTimeout(() => doSearch(q), 300);
+});
+searchBox.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { const first = searchResults.querySelector("button"); if (first) first.click(); }
+  else if (e.key === "Escape") { searchResults.replaceChildren(); }
+});
+
+// search button and closing the result list
+document.getElementById("searchBtn").addEventListener("click", () => {
+  const first = searchResults.querySelector("button"), q = searchBox.value.trim();
+  if (first) first.click(); else if (q.length >= 2) doSearch(q);
+});
+document.addEventListener("click", (e) => { if (!e.target.closest(".search")) searchResults.replaceChildren(); });
+
+// ---------- Navigation buttons ----------
+function pivotPoint() {                                  // ground point at the centre of the screen
+  const c = viewer.camera, mid = new Cesium.Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2);
+  let p = scene.globe.pick(c.getPickRay(mid), scene);
+  if (!p) p = c.pickEllipsoid(mid, scene.globe.ellipsoid);
+  if (!p) {
+    const cart = c.positionCartographic, g = scene.globe.getHeight(cart);
+    p = Cesium.Cartesian3.fromRadians(cart.longitude, cart.latitude, g === undefined ? 0 : g);
+  }
+  return p;
+}
+// Turn, tilt or zoom around the point in the middle of the screen, with a short animation
+function navMove(dHeading, dPitch, rangeFactor) {
+  const c = viewer.camera, pivot = pivotPoint();
+  const h0 = c.heading, p0 = c.pitch, r0 = Cesium.Cartesian3.distance(c.positionWC, pivot);
+  const h1 = h0 + dHeading, r1 = Cesium.Math.clamp(r0 * rangeFactor, 10, 2e6);
+  const p1 = Cesium.Math.clamp(p0 + dPitch, Cesium.Math.toRadians(-89), Cesium.Math.toRadians(-5));
+  RM.nav++; updateRenderMode();
+  const t0 = performance.now(), dur = 350;
+  (function step(now) {
+    const f = Math.min(1, (now - t0) / dur), e = f * (2 - f);
+    c.lookAt(pivot, new Cesium.HeadingPitchRange(h0 + (h1 - h0) * e, p0 + (p1 - p0) * e, r0 + (r1 - r0) * e));
+    if (f < 1) requestAnimationFrame(step);
+    else { c.lookAtTransform(Cesium.Matrix4.IDENTITY); RM.nav--; updateRenderMode(); }
+  })(t0);
+}
+function goHome() {
+  const s0 = CONFIG.start, done = () => { RM.nav--; updateRenderMode(); };
+  RM.nav++; updateRenderMode();
+  viewer.camera.flyTo({
+    destination: Cesium.Cartesian3.fromDegrees(s0.lon, s0.lat, s0.height),
+    orientation: { heading: Cesium.Math.toRadians(s0.heading), pitch: Cesium.Math.toRadians(s0.pitch), roll: 0 },
+    duration: 2, complete: done, cancel: done
+  });
+}
+const deg = Cesium.Math.toRadians;
+const NAV = {
+  left: () => navMove(-deg(20), 0, 1),
+  right: () => navMove(deg(20), 0, 1),
+  tiltUp: () => navMove(0, deg(12), 1),
+  tiltDown: () => navMove(0, -deg(12), 1),
+  zoomIn: () => navMove(0, 0, 0.6),
+  zoomOut: () => navMove(0, 0, 1 / 0.6),
+  compass: () => {
+    const h = viewer.camera.heading;
+    const d = ((-h + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;   // shortest turn back to north
+    if (Math.abs(d) > 1e-3) navMove(d, 0, 1);
+  },
+  top: () => navMove(0, deg(-89) - viewer.camera.pitch, 1),
+  home: goHome
+};
+document.querySelectorAll("#nav button").forEach((b) => b.addEventListener("click", () => NAV[b.dataset.nav]()));
+const navNeedle = document.getElementById("navNeedle");     // the compass needle follows the view direction
+let navLastHeading = NaN;
+scene.postRender.addEventListener(() => {
+  const h = viewer.camera.heading;
+  if (isFinite(navLastHeading) && Math.abs(h - navLastHeading) <= 0.003) return;
+  navLastHeading = h;
+  navNeedle.style.transform = "rotate(" + (-h) + "rad)";
+});
+
+// ---------- Tool panel: click the title to condense it (condensed by default on small screens) ----------
+const mainPanel = document.querySelector(".panel:not(.info-panel)");
+const panelTitle = mainPanel.querySelector("h1");
+function setPanelCollapsed(c) {
+  mainPanel.classList.toggle("collapsed", c);
+  panelTitle.setAttribute("aria-expanded", String(!c));
+}
+panelTitle.setAttribute("role", "button");
+panelTitle.tabIndex = 0;
+panelTitle.addEventListener("click", () => setPanelCollapsed(!mainPanel.classList.contains("collapsed")));
+panelTitle.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPanelCollapsed(!mainPanel.classList.contains("collapsed")); }
+});
+setPanelCollapsed(window.matchMedia("(max-width: 800px)").matches);
+
+// ---------- Tool column: home, measure, export ----------
+const $ = (id) => document.getElementById(id);
+const POPS = [["toolMeasure", "popMeasure"], ["toolExport", "popExport"], ["toolX3", "popX3"]];
+function closePops(except) {                                  // the right-hand slot shows one thing at a time
+  POPS.forEach(([b, p]) => {
+    if (p === except) return;
+    $(p).hidden = true; $(b).setAttribute("aria-expanded", "false"); $(b).classList.remove("on");
+  });
+  if (except !== "popMeasure" && measuring) setMeasuring(false);
+  if (except !== "popX3" && areaDrawing) cancelAreaDrawing();
+  infoPanel.classList.toggle("behind", !!except);
+}
+function togglePop(b, p) {
+  const open = $(p).hidden;
+  closePops(open ? p : null);
+  $(p).hidden = !open; $(b).setAttribute("aria-expanded", String(open)); $(b).classList.toggle("on", open);
+  if (open && p === "popExport") refreshExportOptions();
+  if (open && p === "popX3") x3Update();
+}
+POPS.forEach(([b, p]) => $(b).addEventListener("click", () => togglePop(b, p)));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(null); });
+document.querySelectorAll(".pop-x").forEach((b) => b.addEventListener("click", () => closePops(null)));
+$("toolHome").addEventListener("click", () => { closePops(null); goHome(); });
+
+// Export: render the current view again at a higher resolution and save it as an image
+const expScale = $("expScale"), expSize = $("expSize"), expFormat = $("expFormat"), expAA = $("expAA"), expCredit = $("expCredit");
+function updateExpSize() {
+  const k = +expScale.value || 1;
+  expSize.textContent = "Output: " + Math.round(viewer.canvas.clientWidth * k) + " × " + Math.round(viewer.canvas.clientHeight * k) + " px";
+}
+function refreshExportOptions() {                             // offer only multipliers the graphics card can handle
+  const w = viewer.canvas.clientWidth, h = viewer.canvas.clientHeight;
+  const maxDim = Math.min(scene.context.maximumRenderbufferSize || 8192, 8192);
+  const prev = +expScale.value || 2;
+  expScale.replaceChildren();
+  [1, 2, 3, 4].forEach((k) => {
+    if (k > 1 && (Math.max(w, h) * k > maxDim || w * h * k * k > 40e6)) return;
+    const o = document.createElement("option"); o.value = k; o.textContent = k === 1 ? "1× (screen size)" : k + "×"; expScale.append(o);
+  });
+  const has = [...expScale.options].some((o) => +o.value === prev);
+  expScale.value = has ? prev : expScale.options[expScale.options.length - 1].value;
+  updateExpSize();
+}
+expScale.addEventListener("change", updateExpSize);
+
+function exportView() {
+  const k = +expScale.value || 1, jpeg = expFormat.value === "jpeg";
+  const oldScale = viewer.resolutionScale, oldFxaa = scene.postProcessStages.fxaa.enabled;
+  const hasMsaa = typeof scene.msaaSamples === "number", oldMsaa = scene.msaaSamples;
+  let out;
+  try {
+    viewer.resolutionScale = k;
+    if (expAA.checked) {
+      let msaa = false;
+      if (hasMsaa) { try { scene.msaaSamples = 4; msaa = true; } catch (e) { console.error(e); } }
+      if (!msaa) scene.postProcessStages.fxaa.enabled = true;
+    }
+    viewer.resize();
+    viewer.render(); viewer.render();                         // render at the new size, then copy the picture straight away
+    const gl = scene.canvas;
+    out = document.createElement("canvas");
+    out.width = gl.width; out.height = gl.height;
+    out.getContext("2d").drawImage(gl, 0, 0);
+  } catch (e) {
+    console.error(e); out = null;
+    setStatus("Export failed: " + (e.message || e) + ". Try a lower resolution.");
+  } finally {
+    viewer.resolutionScale = oldScale;
+    if (hasMsaa) { try { scene.msaaSamples = oldMsaa; } catch (e) {} }
+    scene.postProcessStages.fxaa.enabled = oldFxaa;
+    viewer.resize(); scene.requestRender();
+  }
+  if (!out) return;
+  const ctx = out.getContext("2d");
+  if (expCredit.checked) {                                    // credit line along the bottom edge
+    const W = out.width, H = out.height, bar = Math.max(22, Math.round(H * 0.032));
+    const parts = ["©swisstopo", "Abgeleitete Modelle", "Modèles dérivés (TGMM)"];
+    if (chkWx.checked && fcOffset === 0) parts.push("Weather: MeteoSwiss");
+    if (chkClouds.checked && cloudColl) parts.push("Clouds: MeteoSwiss ICON via Open-Meteo");
+    const when = new Date().toLocaleString() + (fcOffset > 0 ? " · forecast for " + new Date(Date.now() + fcOffset * 3600e3).toLocaleString() : "");
+    ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, H - bar, W, bar);
+    ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.font = Math.round(bar * 0.55) + "px system-ui, Arial, sans-serif";
+    ctx.textAlign = "left"; ctx.fillText(parts.join(" · "), bar * 0.4, H - bar / 2);
+    ctx.textAlign = "right"; ctx.fillText(when, W - bar * 0.4, H - bar / 2);
+  }
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  const name = "swiss3d_" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + (jpeg ? ".jpg" : ".png");
+  out.toBlob((blob) => {
+    if (!blob) { setStatus("Export failed: the image is too large. Try a lower resolution."); return; }
+    const url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    setStatus("Image saved (" + out.width + " × " + out.height + " px)");
+    setTimeout(() => setStatus(""), 3500);
+  }, jpeg ? "image/jpeg" : "image/png", 0.92);
+}
+$("btnExport").addEventListener("click", () => {
+  setStatus("Exporting…");
+  setTimeout(exportView, 60);                                 // let the message appear before the heavy work starts
+});
+
+// ---------- Start camera ----------
+const s = CONFIG.start;
+viewer.camera.setView({
+  destination: Cesium.Cartesian3.fromDegrees(s.lon, s.lat, s.height),
+  orientation: { heading: Cesium.Math.toRadians(s.heading), pitch: Cesium.Math.toRadians(s.pitch), roll: 0 }
+});
+
+// ---------- Feature info (panel at the upper right), picking and hover ----------
+const infoPanel = document.getElementById("infoPanel");
+const infoTitle = document.getElementById("infoTitle");
+const infoTable = document.getElementById("infoTable");
+const btnAll = document.getElementById("btnAllAttrs");
+const chkHover = document.getElementById("chkHover");
+let highlighted = null, current = null, showAll = false;
+const highlightColor = Cesium.Color.fromCssColorString("#ffd400");   // selected
+const hoverColor = Cesium.Color.fromCssColorString("#4da3ff");       // under the mouse
+const previousColor = new Cesium.Color(), hoverOrig = new Cesium.Color();
+let hovered = null, hoverTimer = null, lastMove = null, mouseDown = false, pickNote = "";
+viewer.canvas.addEventListener("pointerdown", () => { mouseDown = true; });
+window.addEventListener("pointerup", () => { mouseDown = false; });
+
+const sameFeature = (a, b) => !!a && !!b && (a === b || (a.content === b.content && a.featureId === b.featureId));
+function layerTitle(ts) {
+  if (ts === tilesets.buildings) return "Building";
+  if (ts === tilesets.vegetation) return "Vegetation";
+  if (ts === tilesets.bridges) return "Bridge, cableway or structure";
+  if (ts === tilesets.names) return "Place name (tile)";
+  return "Object";
+}
+// Only these objects can be selected: weather stations, name labels, and features of the building/vegetation/bridge layers.
+const isSelectable = (p) => !!p && ((p.id && (p.id.wx || p.id.nameRows)) || (p instanceof Cesium.Cesium3DTileFeature && p.tileset !== tilesets.names && p.tileset !== tilesets.dsm));
+function pickObject(pos) {
+  pickNote = "";
+  const p = scene.pick(pos);
+  if (!p || isSelectable(p)) return p;
+  pickNote = p instanceof Cesium.Cesium3DTileFeature ? layerTitle(p.tileset) : (p.constructor && p.constructor.name) || "unknown object";
+  try { return scene.drillPick(pos, 8).find(isSelectable); }     // something unselectable is in front: look behind it
+  catch (e) { console.error(e); return undefined; }
+}
+
+function clearHighlight() {
+  if (highlighted) { try { highlighted.color = previousColor; } catch (e) {} highlighted = null; }
+}
+function clearHover() {
+  if (hovered) { if (!sameFeature(hovered, highlighted)) { try { hovered.color = hoverOrig; } catch (e) {} } hovered = null; }
+}
+function setHover(f) {
+  if (sameFeature(f, hovered)) return;
+  clearHover();
+  if (f && !sameFeature(f, highlighted)) {
+    try { Cesium.Color.clone(f.color, hoverOrig); f.color = hoverColor; hovered = f; } catch (e) { hovered = null; }
+  }
+  scene.requestRender();
+}
+function hoverAt(pos) {                                     // throttled: picking is not free
+  if (!chkHover.checked) { if (hovered) setHover(undefined); return; }
+  lastMove = Cesium.Cartesian2.clone(pos, lastMove);
+  if (hoverTimer) return;
+  hoverTimer = setTimeout(() => {
+    hoverTimer = null;
+    if (mouseDown || RM.flying) return;
+    try { const p = pickObject(lastMove); setHover(p instanceof Cesium.Cesium3DTileFeature ? p : undefined); }
+    catch (e) { console.error(e); }
+  }, 60);
+}
+
+function addRow(k, v) {
+  const tr = document.createElement("tr");
+  const a = document.createElement("td"); a.textContent = k;
+  const b = document.createElement("td"); b.textContent = typeof v === "object" ? JSON.stringify(v) : String(v);
+  tr.append(a, b); infoTable.append(tr);
+  return b;
+}
+const metres = (v) => { const n = parseFloat(v); return isFinite(n) ? (Math.round(n * 10) / 10) + " m" : v; };
+// Address and status from the Federal Register of Buildings and Dwellings (GWR, FSO), looked up by EGID
+const GWR_STATUS = {
+  1001: "Projected (projektiert)", 1002: "Approved (bewilligt)", 1003: "Under construction (im Bau)", 1004: "Existing (bestehend)",
+  1005: "Not usable (nicht nutzbar)", 1007: "Demolished (abgebrochen)", 1008: "Not realised (nicht realisiert)"
+};
+const gwrCache = new Map();
+function loadGwr(egid) {
+  if (!gwrCache.has(egid)) {
+    const url = "https://api3.geo.admin.ch/rest/services/ech/MapServer/find?layer=ch.bfs.gebaeude_wohnungs_register&searchText=" +
+      encodeURIComponent(egid) + "&searchField=egid&contains=false&returnGeometry=false";
+    gwrCache.set(egid, fetch(url)
+      .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then((d) => d.results || [])
+      .catch((e) => { gwrCache.delete(egid); throw e; }));
+  }
+  return gwrCache.get(egid);
+}
+function fillGwr(f, egidValue) {
+  const egid = String(egidValue === undefined || egidValue === null ? "" : egidValue).trim();
+  if (!/^\d+$/.test(egid)) {
+    addRow("Address (GWR)", "Not available: this building has no EGID");
+    return;
+  }
+  const addr = addRow("Address (GWR)", "Loading…"), status = addRow("Building status (GWR)", "Loading…");
+  loadGwr(egid).then((results) => {
+    if (current !== f) return;                                 // another object was selected meanwhile
+    const attrs = results.map((r) => r.attributes || {});
+    if (!attrs.length) { addr.textContent = "No GWR entry found for EGID " + egid; status.textContent = "-"; return; }
+    const lines = [];
+    attrs.forEach((a) => {
+      const street = Array.isArray(a.strname_deinr) ? a.strname_deinr.join(", ") : a.strname_deinr;
+      const zip = a.plz_plz6 ? String(a.plz_plz6).split("/")[0] : a.plz4;
+      const place = [zip, a.plzname || a.ggdename].filter(Boolean).join(" ");
+      const line = [street, place].filter(Boolean).join(", ");
+      if (line && !lines.includes(line)) lines.push(line);
+    });
+    addr.textContent = lines.length ? lines.slice(0, 8).join("\n") + (lines.length > 8 ? "\n…" : "") : "No address in the register";
+    const st = attrs.map((a) => a.gstat).find((v) => v !== undefined && v !== null && v !== "");
+    status.textContent = st === undefined ? "Not provided by the service" : (GWR_STATUS[st] || "Code " + st);
+  }).catch((e) => {
+    console.error(e);
+    addr.textContent = "Not available (" + (e.message || e) + ")"; status.textContent = "-";
+  });
+}
+
+function renderInfo() {
+  infoTable.replaceChildren();
+  const f = current;
+  if (!f) { infoPanel.hidden = true; return; }
+  infoPanel.hidden = false;
+  if (f.id && f.id.wx) {                                    // weather station: all its values
+    infoTitle.textContent = "Weather station";
+    btnAll.hidden = true;
+    addRow("Station", f.id.name);
+    f.id.wx.rows.forEach(([k, v]) => addRow(k, v));
+    return;
+  }
+  if (f.id && f.id.nameRows) {                              // place name label
+    infoTitle.textContent = "Place name";
+    btnAll.hidden = true;
+    f.id.nameRows.forEach(([k, v]) => addRow(k, v));
+    return;
+  }
+  const ids = f.getPropertyIds();
+  const isBuilding = f.tileset === tilesets.buildings;
+  btnAll.hidden = !isBuilding;
+  infoTitle.textContent = layerTitle(f.tileset);
+  if (isBuilding) {
+    const get = (re) => { const id = ids.find((i) => re.test(i)); return id === undefined ? undefined : f.getProperty(id); };
+    const egid = get(/^egid$/i);
+    if (!showAll) {                                           // a few key attributes only
+      const rows = [
+        ["EGID", egid],
+        ["Building height", metres(get(/^(gesamthoehe|gebaeudehoehe|building_?height|height)$/i))],
+        ["Max roof height", metres(get(/^(dach_max|dachmax|roof_?max\w*|max_?roof\w*)$/i))],
+        ["Type (Objektart)", get(/^objektart$/i)]
+      ].filter(([, v]) => v !== undefined && v !== null && v !== "");
+      if (rows.length) { rows.forEach(([k, v]) => addRow(k, v)); fillGwr(f, egid); btnAll.textContent = "Show all attributes"; return; }
+    }
+    fillGwr(f, egid);                                         // address and status first, then all attributes
+  }
+  ids.forEach((id) => addRow(id, f.getProperty(id)));        // everything (other layers, or the full list for buildings)
+  btnAll.textContent = "Show key attributes";
+}
+function showFeature(feature) {
+  clearHighlight();
+  current = null; showAll = false;
+  if (feature && feature.id && (feature.id.wx || feature.id.nameRows)) current = feature;
+  else if (feature instanceof Cesium.Cesium3DTileFeature) {
+    try {
+      Cesium.Color.clone(sameFeature(hovered, feature) ? hoverOrig : feature.color, previousColor);   // colour before any hover tint
+      feature.color = highlightColor;
+      highlighted = feature;
+    } catch (e) { console.error(e); highlighted = null; }
+    hovered = null;
+    current = feature;
+  }
+  try { renderInfo(); } catch (e) { console.error(e); infoPanel.hidden = true; }
+  scene.requestRender();
+}
+btnAll.addEventListener("click", () => { showAll = !showAll; renderInfo(); });
+document.getElementById("btnCloseInfo").addEventListener("click", () => showFeature(undefined));
+
+// ---------- Distance measurement ----------
+const btnMeasure = document.getElementById("btnMeasure");
+const btnClear = document.getElementById("btnClear");
+const resultEl = document.getElementById("measureResult");
+let measuring = false;
+let points = [];
+let measureEntities = [];
+let lineEntity = null;
+let cursorPos = null;
+
+const fmt = (m) => (m >= 1000 ? (m / 1000).toFixed(3) + " km" : m.toFixed(1) + " m");
+function totalLength(list) {
+  let sum = 0;
+  for (let i = 1; i < list.length; i++) sum += Cesium.Cartesian3.distance(list[i - 1], list[i]);
+  return sum;
+}
+function measureText(list) {                      // 3D length, horizontal length and height difference first-to-last point
+  if (list.length < 2) return "";
+  const hgt = (c) => Cesium.Cartographic.fromCartesian(c).height;
+  let d3 = 0, horiz = 0;
+  for (let i = 1; i < list.length; i++) {
+    const d = Cesium.Cartesian3.distance(list[i - 1], list[i]), dh = hgt(list[i]) - hgt(list[i - 1]);
+    d3 += d; horiz += Math.sqrt(Math.max(0, d * d - dh * dh));
+  }
+  const dz = hgt(list[list.length - 1]) - hgt(list[0]);
+  return "Total: " + fmt(d3) + "\nHorizontal: " + fmt(horiz) + "\nHeight difference: " + (dz >= 0 ? "+" : "\u2212") + Math.abs(dz).toFixed(1) + " m";
+}
+function clearMeasure() {
+  measureEntities.forEach((e) => viewer.entities.remove(e));
+  measureEntities = []; points = []; cursorPos = null; lineEntity = null;
+  scene.requestRender();
+  resultEl.textContent = "";
+}
+function startLine() {
+  lineEntity = viewer.entities.add({
+    polyline: {
+      positions: new Cesium.CallbackProperty(() => (cursorPos ? [...points, cursorPos] : points), false),
+      width: 3,
+      material: Cesium.Color.fromCssColorString("#d8232a"),
+      depthFailMaterial: Cesium.Color.fromCssColorString("#d8232a").withAlpha(0.6)
+    }
+  });
+  measureEntities.push(lineEntity);
+}
+function setMeasuring(on) {
+  measuring = on;
+  btnMeasure.classList.toggle("on", on);
+  btnMeasure.textContent = on ? "Measuring… (right-click to finish)" : "Start measuring";
+  viewer.canvas.style.cursor = on ? "crosshair" : "";
+  RM.measuring = on;   // render continuously while measuring
+  updateRenderMode();
+  if (!on) cursorPos = null;
+}
+btnMeasure.addEventListener("click", () => {
+  if (measuring) { setMeasuring(false); return; }
+  clearMeasure(); setMeasuring(true); startLine();
+});
+btnClear.addEventListener("click", () => { setMeasuring(false); clearMeasure(); });
+
+const handler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
+function pickPoint(screenPos) {
+  return scene.pickPositionSupported ? scene.pickPosition(screenPos) : viewer.camera.pickEllipsoid(screenPos, scene.globe.ellipsoid);
+}
+handler.setInputAction((click) => {
+  if (areaDrawing) { areaDrawing.click(click.position); return; }
+  if (measuring) {
+    const p = pickPoint(click.position);
+    if (!Cesium.defined(p)) return;
+    points.push(p);
+    measureEntities.push(viewer.entities.add({
+      position: p,
+      point: { pixelSize: 8, color: Cesium.Color.WHITE, outlineColor: Cesium.Color.fromCssColorString("#d8232a"),
+               outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY }
+    }));
+    if (points.length > 1) {
+      const a = points[points.length - 2];
+      measureEntities.push(viewer.entities.add({
+        position: Cesium.Cartesian3.midpoint(a, p, new Cesium.Cartesian3()),
+        label: { text: fmt(Cesium.Cartesian3.distance(a, p)), font: "13px sans-serif", showBackground: true,
+                 backgroundColor: Cesium.Color.BLACK.withAlpha(0.7), pixelOffset: new Cesium.Cartesian2(0, -12),
+                 disableDepthTestDistance: Number.POSITIVE_INFINITY }
+      }));
+      resultEl.textContent = measureText(points);
+    }
+  } else {
+    let picked;
+    try { picked = pickObject(click.position); } catch (e) { console.error(e); setStatus("Pick error: " + (e.message || e)); }
+    showFeature(picked);
+    if (!current && pickNote) { setStatus("Click ignored: " + pickNote + " in front"); setTimeout(() => setStatus(""), 3000); }
+    scene.requestRender();
+  }
+}, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+handler.setInputAction((move) => {
+  if (areaDrawing) { areaDrawing.move(move.endPosition); return; }
+  if (!measuring) { hoverAt(move.endPosition); return; }
+  if (!points.length) return;
+  const p = pickPoint(move.endPosition);
+  if (Cesium.defined(p)) {
+    cursorPos = p;
+    resultEl.textContent = measureText([...points, p]);
+  }
+}, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+
+handler.setInputAction(() => {
+  if (!measuring) return;
+  setMeasuring(false);
+  resultEl.textContent = measureText(points);
+}, Cesium.ScreenSpaceEventType.RIGHT_CLICK);
+
+// ---------- Export 3D data: terrain with aerial imagery as glTF and OBJ ----------
+const X3 = {
+  maxArea: 1.0e6, maxVertices: 1.2e6, maxTexture: 4096,
+  proj4: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js",
+  jszip: "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"
+};
+const x3Grid = $("x3Grid"), x3Tex = $("x3Tex"), x3Glb = $("x3Glb"), x3Dxf = $("x3Dxf"), x3Obj = $("x3Obj"), x3Coord = $("x3Coord"), x3Up = $("x3Up");
+const areaInfo = $("areaInfo"), x3Est = $("x3Est"), x3Status = $("x3Status"), x3Img = $("x3Img");
+const x3ObjOne = $("x3ObjOne"), x3Terrain = $("x3Terrain"), x3Bld = $("x3Bld"), x3Brg = $("x3Brg");
+const btnAreaDraw = $("btnAreaDraw"), btnAreaClear = $("btnAreaClear"), btnX3Export = $("btnX3Export");
+let x3Area = null, areaDrawing = null, areaEntity = null, areaPositions = [], x3LibsPromise = null, x3Conv = null;
+
+function loadScript(url) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = url; el.onload = resolve; el.onerror = () => reject(new Error("could not load " + url));
+    document.head.append(el);
+  });
+}
+// WGS84 <-> LV95 with swisstopo's published approximate formulas (about 1 m); no library needed
+const X3C = {
+  toLv95: { forward([lon, lat]) {
+    const p = (lat * 3600 - 169028.66) / 10000, l = (lon * 3600 - 26782.5) / 10000;
+    return [2600072.37 + 211455.93 * l - 10938.51 * l * p - 0.36 * l * p * p - 44.54 * l * l * l,
+            1200147.07 + 308807.95 * p + 3745.25 * l * l + 76.63 * p * p - 194.56 * l * l * p + 119.79 * p * p * p];
+  } },
+  toWgs: { forward([E, N]) {
+    const y = (E - 2600000) / 1e6, x = (N - 1200000) / 1e6;
+    const l = 2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x - 0.0436 * y * y * y;
+    const p = 16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x - 0.0447 * y * y * x - 0.0140 * x * x * x;
+    return [l * 100 / 36, p * 100 / 36];
+  } }
+};
+x3Conv = X3C;
+function x3Libs() {                                    // only JSZip is loaded from a CDN, the first time it is needed
+  if (!x3LibsPromise) {
+    x3LibsPromise = (typeof JSZip === "undefined" ? loadScript(X3.jszip) : Promise.resolve())
+      .catch((e) => { x3LibsPromise = null; throw e; });
+  }
+  return x3LibsPromise;
+}
+
+// ----- drawing the area (a rectangle aligned with the LV95 grid) -----
+const bboxOf = (p, q) => ({ e0: Math.min(p[0], q[0]), n0: Math.min(p[1], q[1]), e1: Math.max(p[0], q[0]), n1: Math.max(p[1], q[1]) });
+function areaCorners(a) {
+  return [[a.e0, a.n0], [a.e1, a.n0], [a.e1, a.n1], [a.e0, a.n1], [a.e0, a.n0]].map(([e, n]) => {
+    const [lon, lat] = x3Conv.toWgs.forward([e, n]);
+    return Cesium.Cartesian3.fromDegrees(lon, lat, 0);
+  });
+}
+function ensureAreaEntity() {
+  if (areaEntity) return;
+  areaEntity = viewer.entities.add({ polyline: {
+    positions: new Cesium.CallbackProperty(() => areaPositions, false), width: 3,
+    material: Cesium.Color.fromCssColorString("#d8232a"), clampToGround: true
+  } });
+}
+function clearArea() {
+  x3Area = null; areaPositions = [];
+  if (areaEntity) { viewer.entities.remove(areaEntity); areaEntity = null; }
+  scene.requestRender();
+}
+function pickLV95(pos) {                               // ground point under the mouse, as LV95 [E, N]; null if nothing was hit
+  let p;
+  try { p = scene.globe.pick(viewer.camera.getPickRay(pos), scene); } catch (e) { console.error(e); }
+  if (!p && scene.pickPositionSupported) { try { p = scene.pickPosition(pos); } catch (e) { console.error(e); } }
+  if (!p) { try { p = viewer.camera.pickEllipsoid(pos, scene.globe.ellipsoid); } catch (e) { console.error(e); } }
+  if (!p) return null;
+  const c = Cesium.Cartographic.fromCartesian(p);
+  const r = x3Conv.toLv95.forward([Cesium.Math.toDegrees(c.longitude), Cesium.Math.toDegrees(c.latitude)]);
+  if (!(r && isFinite(r[0]) && isFinite(r[1]))) throw new Error("coordinate conversion failed");
+  return r;
+}
+const sizeText = (a) => Math.round(a.e1 - a.e0) + " × " + Math.round(a.n1 - a.n0) + " m (" + ((a.e1 - a.e0) * (a.n1 - a.n0) / 1e6).toFixed(2) + " km²)";
+function endAreaDrawing() {
+  if (!areaDrawing) return;
+  areaDrawing = null; RM.nav--; updateRenderMode();
+  viewer.canvas.style.cursor = ""; btnAreaDraw.classList.remove("on");
+}
+function cancelAreaDrawing() { endAreaDrawing(); clearArea(); x3Update(); }
+async function startAreaDrawing() {
+  if (areaDrawing) return;
+  clearArea();
+  let first = null;
+  RM.nav++; updateRenderMode();                       // render continuously while drawing
+  viewer.canvas.style.cursor = "crosshair"; btnAreaDraw.classList.add("on");
+  areaInfo.textContent = "Click the first corner on the map.";
+  x3Est.textContent = ""; btnX3Export.disabled = true;
+  areaDrawing = {
+    click(pos) {
+      let q = null;
+      try { q = pickLV95(pos); } catch (e) { console.error(e); areaInfo.textContent = "Area error: " + (e.message || e); return; }
+      if (!q) { areaInfo.textContent = "No ground found at that point (picking returned nothing)."; return; }
+      if (!first) { first = q; areaInfo.textContent = "Click the opposite corner."; return; }
+      const a = bboxOf(first, q);
+      endAreaDrawing();
+      x3Area = a; areaPositions = areaCorners(a); ensureAreaEntity(); x3Update();
+    },
+    move(pos) {
+      if (!first) return;
+      let q = null;
+      try { q = pickLV95(pos); } catch (e) { return; }
+      if (!q) return;
+      const a = bboxOf(first, q);
+      areaPositions = areaCorners(a); ensureAreaEntity();
+      areaInfo.textContent = sizeText(a);
+    }
+  };
+}
+btnAreaDraw.addEventListener("click", startAreaDrawing);
+btnAreaClear.addEventListener("click", () => { endAreaDrawing(); clearArea(); x3Update(); });
+
+const x3ImageWhich = () => (imagery.map.show ? "map" : "aerial");
+function x3Update() {
+  const a = x3Area;
+  x3Img.textContent = x3Terrain.checked ? "Image: " + (x3ImageWhich() === "map" ? "the map (swissTLM3D), as shown now" : "the aerial photo (swissimage), as shown now") + ". Change it under Base map." : "";
+  if (!a) {
+    if (!areaDrawing) areaInfo.textContent = "Click “Draw area”, then two corners on the map (maximum 1 km²).";
+    x3Est.textContent = ""; btnX3Export.disabled = true;
+    return;
+  }
+  const w = a.e1 - a.e0, h = a.n1 - a.n0, s = +x3Grid.value;
+  const nx = Math.floor(w / s) + 1, ny = Math.floor(h / s) + 1, verts = nx * ny, tris = 2 * (nx - 1) * (ny - 1);
+  const px = Math.min(X3.maxTexture, Math.ceil(Math.max(w, h) / +x3Tex.value));
+  areaInfo.textContent = sizeText(a);
+  let bad = "";
+  if (w * h > X3.maxArea * 1.02) bad = "The area is larger than 1 km².";
+  else if (x3Terrain.checked && verts > X3.maxVertices) bad = "Too many points: choose a coarser grid.";
+  else if (!x3Terrain.checked && !x3Bld.checked && !x3Brg.checked) bad = "Choose at least one content.";
+  else if (!x3Glb.checked && !x3Obj.checked && !x3ObjOne.checked && !x3Dxf.checked) bad = "Choose at least one format.";
+  const parts = [];
+  if (x3Terrain.checked) parts.push("Terrain: " + verts.toLocaleString() + " points, " + tris.toLocaleString() + " triangles, image up to " + px + " px.");
+  if (x3Bld.checked || x3Brg.checked) parts.push("Buildings and bridges: size known after loading.");
+  x3Est.textContent = bad || parts.join(" ");
+  btnX3Export.disabled = !!bad;
+}
+[x3Grid, x3Tex, x3Glb, x3Obj, x3ObjOne, x3Dxf, x3Terrain, x3Bld, x3Brg].forEach((el) => el.addEventListener("change", x3Update));
+
+// ----- coordinates: proj4 plus a correction from the swisstopo REFRAME service at the centre of the area -----
+async function x3Reframe(cE, cN) {
+  const [lon, lat] = x3Conv.toWgs.forward([cE, cN]);
+  const pt = Cesium.Cartographic.fromDegrees(lon, lat, NaN);
+  try { await Cesium.sampleTerrainMostDetailed(swissTerrain, [pt]); } catch (e) { console.error(e); }
+  const h0 = pt.height;
+  const out = { dE: 0, dN: 0, dH: 0, refined: false, heightsLn02: false };
+  if (!isFinite(h0)) return out;
+  try {
+    const r = await fetch("https://geodesy.geo.admin.ch/reframe/wgs84tolv95?easting=" + lon + "&northing=" + lat + "&altitude=" + h0 + "&format=json");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    const c = Array.isArray(j.coordinates) ? j.coordinates : [j.easting, j.northing, j.altitude];
+    const E = +c[0], N = +c[1], H = +c[2];
+    if (isFinite(E) && isFinite(N)) {
+      const [pE, pN] = x3Conv.toLv95.forward([lon, lat]);
+      out.dE = E - pE; out.dN = N - pN; out.refined = true;
+      if (isFinite(H) && Math.abs(H - h0) > 5) { out.dH = H - h0; out.heightsLn02 = true; }   // the geoid is about 50 m in Switzerland
+    }
+  } catch (e) { console.error(e); }
+  return out;
+}
+
+// ----- terrain heights from the terrain the viewer shows -----
+async function x3Sample(cart, say) {
+  const CH = 20000;
+  for (let k = 0; k < cart.length; k += CH) {
+    const part = cart.slice(k, k + CH);
+    say("Reading terrain… " + Math.round(100 * k / cart.length) + " %");
+    try { await Cesium.sampleTerrainMostDetailed(swissTerrain, part); }
+    catch (e) {                                              // no availability information: try fixed levels
+      console.error(e);
+      for (let L = 17; L >= 12 && !part.every((q) => isFinite(q.height)); L--) {
+        try { await Cesium.sampleTerrain(swissTerrain, L, part); } catch (e2) { /* next level */ }
+      }
+    }
+    if (!part.every((q) => isFinite(q.height))) throw new Error("no terrain height available inside the area");
+  }
+}
+
+// ----- aerial image: the tiles of the swissimage layer, stitched into one picture -----
+async function x3Texture(lonMin, lonMax, latMin, latMax, targetM, say, which) {
+  const provider = imagery[which].imageryProvider, ts = provider.tilingScheme, template = CONFIG.imagery[which];
+  const latC = (latMin + latMax) / 2, wM = (lonMax - lonMin) * 6378137 * Math.cos(latC), hM = (latMax - latMin) * 6356752;
+  let W = Math.ceil(wM / targetM), H = Math.ceil(hM / targetM);
+  const k = Math.min(1, X3.maxTexture / Math.max(W, H));
+  W = Math.max(16, Math.round(W * k)); H = Math.max(16, Math.round(H * k));
+  const mpp = Math.max(wM / W, hM / H);
+  let level = provider.maximumLevel;
+  for (let L = provider.minimumLevel; L <= provider.maximumLevel; L++) {
+    if ((Math.PI / Math.pow(2, L)) * 6356752 / 256 <= mpp) { level = L; break; }
+  }
+  const sw = ts.positionToTileXY(new Cesium.Cartographic(lonMin, latMin), level);
+  const ne = ts.positionToTileXY(new Cesium.Cartographic(lonMax, latMax), level);
+  const jobs = [];
+  for (let y = ne.y; y <= sw.y; y++) for (let x = sw.x; x <= ne.x; x++) jobs.push([x, y]);
+  if (jobs.length > 600) throw new Error("too many image tiles; choose a lower image resolution");
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#888"; g.fillRect(0, 0, W, H);
+  let done = 0, failed = 0;
+  for (let b = 0; b < jobs.length; b += 6) {
+    await Promise.all(jobs.slice(b, b + 6).map(async ([x, y]) => {
+      try {
+        // load the tile ourselves: Cesium's requestImage returns images flipped upside down for WebGL
+        const img = await new Promise((res, rej) => {
+          const im = new Image(); im.crossOrigin = "anonymous";
+          im.onload = () => res(im); im.onerror = () => rej(new Error("tile " + level + "/" + x + "/" + y));
+          im.src = template.replace("{z}", level).replace("{x}", x).replace("{y}", y);
+        });
+        const r = ts.tileXYToRectangle(x, y, level);
+        const x0 = (r.west - lonMin) / (lonMax - lonMin) * W, x1 = (r.east - lonMin) / (lonMax - lonMin) * W;
+        const y0 = (latMax - r.north) / (latMax - latMin) * H, y1 = (latMax - r.south) / (latMax - latMin) * H;
+        g.drawImage(img, x0 - 0.25, y0 - 0.25, x1 - x0 + 0.5, y1 - y0 + 0.5);    // a little overlap hides seams
+      } catch (e) { failed++; console.error(e); }
+      done++;
+    }));
+    say("Loading aerial image… " + Math.round(100 * done / jobs.length) + " %");
+  }
+  if (failed === jobs.length) throw new Error("the aerial image could not be loaded");
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
+  if (!blob) throw new Error("the image is too large for this browser");
+  return { blob, W, H, level, failed };
+}
+
+// ----- 3D Tiles to meshes (buildings, bridges): tiles are fetched, decoded and cut to the area here -----
+const X3T = { maxTiles: 400, maxTriangles: 4e6 };
+// Draco mesh decoder (the tiles are compressed with it): loaded from a CDN the first time it is needed
+const X3D = { mod: null, err: "", urls: [
+  "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/draco_decoder.js",
+  "https://www.gstatic.com/draco/versioned/decoders/1.5.6/draco_decoder.js"
+] };
+async function x3Draco() {
+  if (X3D.mod) return;
+  for (const u of X3D.urls) {
+    try {
+      if (typeof DracoDecoderModule === "undefined") await loadScript(u);
+      X3D.mod = await DracoDecoderModule();
+      return;
+    } catch (e) { console.error(e); X3D.err = String(e.message || e); }
+  }
+}
+function x3DracoDecode(json, bin, pr) {
+  const D = X3D.mod;
+  if (!D) throw new Error("these tiles need the Draco decoder, which could not be loaded (" + (X3D.err || "blocked?") + ")");
+  const ext = pr.extensions.KHR_draco_mesh_compression, bv = json.bufferViews[ext.bufferView];
+  const data = new Int8Array(bin.buffer, bin.byteOffset + (bv.byteOffset || 0), bv.byteLength);
+  const decoder = new D.Decoder(), buf = new D.DecoderBuffer(), mesh = new D.Mesh();
+  try {
+    buf.Init(data, data.length);
+    const st = decoder.DecodeBufferToMesh(buf, mesh);
+    if (!st.ok() || !mesh.ptr) throw new Error("Draco decoding failed: " + st.error_msg());
+    const nf = mesh.num_faces(), np = mesh.num_points(), bytes = nf * 3 * 4, ptr = D._malloc(bytes);
+    decoder.GetTrianglesUInt32Array(mesh, bytes, ptr);
+    const idx = new Uint32Array(D.HEAPF32.buffer, ptr, nf * 3).slice();
+    D._free(ptr);
+    const attrs = {};
+    for (const [name, uid] of Object.entries(ext.attributes)) {
+      const at = decoder.GetAttributeByUniqueId(mesh, uid), nc = at.num_components(), arr = new D.DracoFloat32Array();
+      decoder.GetAttributeFloatForAllPoints(mesh, at, arr);
+      const out = new Float32Array(np * nc);
+      for (let i = 0; i < out.length; i++) out[i] = arr.GetValue(i);
+      D.destroy(arr);
+      attrs[name] = { a: out, n: np, nc };
+    }
+    return { idx, attrs };
+  } finally { D.destroy(mesh); D.destroy(buf); D.destroy(decoder); }
+}
+const x3Text = (buf, off, len) => new TextDecoder().decode(new Uint8Array(buf, off, len));
+async function x3Fetch(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("HTTP " + r.status + " for " + url.split("/").slice(-2).join("/"));
+  let buf = await r.arrayBuffer();
+  const u = new Uint8Array(buf);
+  if (u[0] === 0x1f && u[1] === 0x8b && typeof DecompressionStream !== "undefined") {
+    buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  }
+  return buf;
+}
+const x3Json = async (url) => JSON.parse(new TextDecoder().decode(await x3Fetch(url)));
+
+// longitude/latitude rectangle (radians) of a tile's bounding volume
+function x3BvRect(bv, M) {
+  if (!bv) return null;
+  if (bv.region) return { w: bv.region[0], s: bv.region[1], e: bv.region[2], n: bv.region[3] };
+  const box = (pts) => {
+    const r = { w: Infinity, s: Infinity, e: -Infinity, n: -Infinity };
+    pts.forEach((p) => {
+      const c = Cesium.Ellipsoid.WGS84.cartesianToCartographic(Cesium.Matrix4.multiplyByPoint(M, p, new Cesium.Cartesian3()));
+      if (!c) return;
+      r.w = Math.min(r.w, c.longitude); r.e = Math.max(r.e, c.longitude); r.s = Math.min(r.s, c.latitude); r.n = Math.max(r.n, c.latitude);
+    });
+    return isFinite(r.w) ? r : null;
+  };
+  if (bv.box) {
+    const b = bv.box, pts = [];
+    for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) {
+      pts.push(new Cesium.Cartesian3(b[0] + i * b[3] + j * b[6] + k * b[9], b[1] + i * b[4] + j * b[7] + k * b[10], b[2] + i * b[5] + j * b[8] + k * b[11]));
+    }
+    return box(pts);
+  }
+  if (bv.sphere) {
+    const r = box([new Cesium.Cartesian3(bv.sphere[0], bv.sphere[1], bv.sphere[2])]);
+    if (!r) return null;
+    const dLat = bv.sphere[3] / 6371000, dLon = dLat / Math.max(0.2, Math.cos((r.s + r.n) / 2));
+    return { w: r.w - dLon, e: r.e + dLon, s: r.s - dLat, n: r.n + dLat };
+  }
+  return null;
+}
+// the tiles of a tileset with content inside the area (finest level)
+async function x3CollectTiles(tilesetUrl, a, corr, say) {
+  const pad = 30, rect = { w: Infinity, s: Infinity, e: -Infinity, n: -Infinity };
+  [[a.e0 - pad, a.n0 - pad], [a.e1 + pad, a.n0 - pad], [a.e1 + pad, a.n1 + pad], [a.e0 - pad, a.n1 + pad]].forEach(([E, N]) => {
+    const [lon, lat] = x3Conv.toWgs.forward([E - corr.dE, N - corr.dN]);
+    rect.w = Math.min(rect.w, Cesium.Math.toRadians(lon)); rect.e = Math.max(rect.e, Cesium.Math.toRadians(lon));
+    rect.s = Math.min(rect.s, Cesium.Math.toRadians(lat)); rect.n = Math.max(rect.n, Cesium.Math.toRadians(lat));
+  });
+  const out = [];
+  async function visit(node, base, parentM, parentRefine) {
+    const M = node.transform ? Cesium.Matrix4.multiply(parentM, Cesium.Matrix4.fromArray(node.transform), new Cesium.Matrix4()) : parentM;
+    const r = x3BvRect(node.boundingVolume, M);
+    if (r && (r.e < rect.w || r.w > rect.e || r.n < rect.s || r.s > rect.n)) return;
+    const refine = node.refine || parentRefine, kids = node.children || [];
+    const uri = node.content && (node.content.uri || node.content.url);
+    const full = uri ? new URL(uri, base).href : null;
+    if (full && /\.json(\?|$)/i.test(full)) {                          // external tileset
+      const ts = await x3Json(full);
+      return visit(ts.root, full, M, ts.root.refine || refine);
+    }
+    const before = out.length;
+    if (full && refine === "ADD") out.push({ url: full, M });
+    if (out.length > X3T.maxTiles) throw new Error("too many tiles in this area: draw a smaller area");
+    await Promise.all(kids.map((c) => visit(c, base, M, refine)));
+    if (full && refine !== "ADD" && out.length === before) out.push({ url: full, M });
+    if (out.length > X3T.maxTiles) throw new Error("too many tiles in this area: draw a smaller area");
+    say("Finding tiles… " + out.length);
+  }
+  const root = await x3Json(tilesetUrl);
+  await visit(root.root, tilesetUrl, Cesium.Matrix4.IDENTITY, root.root.refine || "REPLACE");
+  return out;
+}
+
+// glTF reading (2.0, uncompressed; quantised attributes are supported)
+const X3_CT = { 5120: [1, 127, "getInt8"], 5121: [1, 255, "getUint8"], 5122: [2, 32767, "getInt16"], 5123: [2, 65535, "getUint16"], 5125: [4, 0, "getUint32"], 5126: [4, 0, "getFloat32"] };
+function x3Accessor(json, bin, i, asInt) {
+  const acc = json.accessors[i];
+  if (acc.sparse) throw new Error("sparse accessors are not supported");
+  const nc = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+  if (!nc) throw new Error("unsupported accessor type " + acc.type);
+  const bv = json.bufferViews[acc.bufferView], [bytes, max, getter] = X3_CT[acc.componentType];
+  const stride = bv.byteStride || nc * bytes, base = bin.byteOffset + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+  const dv = new DataView(bin.buffer), out = asInt ? new Uint32Array(acc.count * nc) : new Float32Array(acc.count * nc);
+  const norm = !asInt && acc.normalized && max > 0, signed = acc.componentType === 5120 || acc.componentType === 5122;
+  for (let n = 0; n < acc.count; n++) for (let c = 0; c < nc; c++) {
+    let v = dv[getter](base + n * stride + c * bytes, true);
+    if (norm) v = signed ? Math.max(v / max, -1) : v / max;
+    out[n * nc + c] = v;
+  }
+  return { a: out, n: acc.count, nc };
+}
+function x3ParseTile(buf, M, ctx) {
+  const dv = new DataView(buf), magic = x3Text(buf, 0, 4);
+  let glb = 0, rtc = [0, 0, 0];
+  if (magic === "b3dm") {
+    const ver = dv.getUint32(4, true);
+    if (ver !== 1 && ver !== 0 && dv.getUint32(12, true) > 0xFFFFFF) throw new Error("unsupported b3dm version");
+    const ftJ = dv.getUint32(12, true), ftB = dv.getUint32(16, true), btJ = dv.getUint32(20, true), btB = dv.getUint32(24, true);
+    if (ftJ > 0) { const ft = JSON.parse(x3Text(buf, 28, ftJ)); if (Array.isArray(ft.RTC_CENTER)) rtc = ft.RTC_CENTER; }
+    glb = 28 + ftJ + ftB + btJ + btB;
+  } else if (magic !== "glTF") throw new Error("unsupported tile format (" + magic + ")");
+  const g = new DataView(buf, glb);
+  if (x3Text(buf, glb, 4) !== "glTF" || g.getUint32(4, true) !== 2) throw new Error("only glTF 2.0 tiles are supported");
+  let off = 12, json = null, bin = null;
+  const total = g.getUint32(8, true);
+  while (off < total) {
+    const len = g.getUint32(off, true), type = g.getUint32(off + 4, true);
+    if (type === 0x4E4F534A) json = JSON.parse(x3Text(buf, glb + off + 8, len));
+    else if (type === 0x004E4942) bin = new Uint8Array(buf, glb + off + 8, len);
+    off += 8 + len;
+  }
+  if (!json || !bin) throw new Error("incomplete glTF");
+  const req = (json.extensionsRequired || []).concat(json.extensionsUsed || []);
+  if (req.some((e) => /meshopt/i.test(e))) throw new Error("these tiles use meshopt compression, which the export cannot read yet");
+  if (json.extensions && json.extensions.CESIUM_RTC && json.extensions.CESIUM_RTC.center) rtc = json.extensions.CESIUM_RTC.center;
+  const chunks = [], tmp = new Cesium.Cartesian3(), tmp2 = new Cesium.Cartesian3();
+  const nodeMatrix = (n) => n.matrix ? Cesium.Matrix4.fromArray(n.matrix)
+    : Cesium.Matrix4.fromTranslationQuaternionRotationScale(
+        n.translation ? Cesium.Cartesian3.fromArray(n.translation) : Cesium.Cartesian3.ZERO,
+        n.rotation ? new Cesium.Quaternion(...n.rotation) : Cesium.Quaternion.IDENTITY,
+        n.scale ? Cesium.Cartesian3.fromArray(n.scale) : new Cesium.Cartesian3(1, 1, 1));
+  const walk = (ni, parent) => {
+    const n = json.nodes[ni], m = Cesium.Matrix4.multiply(parent, nodeMatrix(n), new Cesium.Matrix4());
+    if (n.mesh !== undefined) json.meshes[n.mesh].primitives.forEach((pr) => x3Primitive(json, bin, pr, m));
+    (n.children || []).forEach((c) => walk(c, m));
+  };
+  const x3Primitive = (json, bin, pr, m) => {
+    if ((pr.mode === undefined ? 4 : pr.mode) !== 4) return;
+    const dr = pr.extensions && pr.extensions.KHR_draco_mesh_compression ? x3DracoDecode(json, bin, pr) : null;
+    const attrOf = (name) => dr ? dr.attrs[name] || null : (pr.attributes[name] !== undefined ? x3Accessor(json, bin, pr.attributes[name]) : null);
+    const P = attrOf("POSITION"), nv = P.n;
+    let idx;
+    if (dr) idx = dr.idx;
+    else if (pr.indices !== undefined) idx = x3Accessor(json, bin, pr.indices, true).a;
+    else { idx = new Uint32Array(nv); for (let i = 0; i < nv; i++) idx[i] = i; }
+    const mat = json.materials && json.materials[pr.material], bc = (mat && mat.pbrMetallicRoughness && mat.pbrMetallicRoughness.baseColorFactor) || [0.8, 0.8, 0.8, 1];
+    const C = attrOf("COLOR_0");
+    if (C && dr) {                                                   // normalised integer colours may come back as 0..255
+      let mx = 0; for (let i = 0; i < C.a.length; i++) if (C.a[i] > mx) mx = C.a[i];
+      if (mx > 1.0001) { const k = mx > 255 ? 65535 : 255; for (let i = 0; i < C.a.length; i++) C.a[i] /= k; }
+    }
+    const bk = ["_BATCHID", "BATCHID", "_batchid", "_FEATURE_ID_0"].find((k) => (dr ? dr.attrs[k] : pr.attributes[k]) !== undefined);
+    const B = bk ? attrOf(bk) : null;
+    const E = new Float64Array(nv), N = new Float64Array(nv), H = new Float64Array(nv);
+    for (let i = 0; i < nv; i++) {
+      Cesium.Cartesian3.fromElements(P.a[i * 3], P.a[i * 3 + 1], P.a[i * 3 + 2], tmp);
+      Cesium.Matrix4.multiplyByPoint(m, tmp, tmp);
+      Cesium.Cartesian3.fromElements(tmp.x + rtc[0], -tmp.z + rtc[1], tmp.y + rtc[2], tmp);        // glTF is Y up, 3D Tiles are Z up
+      Cesium.Matrix4.multiplyByPoint(M, tmp, tmp2);
+      const c = Cesium.Ellipsoid.WGS84.cartesianToCartographic(tmp2);
+      if (!c) { E[i] = N[i] = H[i] = NaN; continue; }
+      const en = x3Conv.toLv95.forward([Cesium.Math.toDegrees(c.longitude), Cesium.Math.toDegrees(c.latitude)]);
+      E[i] = en[0] + ctx.corr.dE; N[i] = en[1] + ctx.corr.dN; H[i] = c.height + ctx.corr.dH;
+    }
+    const inside = (e, n) => e >= ctx.a.e0 && e <= ctx.a.e1 && n >= ctx.a.n0 && n <= ctx.a.n1;
+    let keepBatch = null;
+    if (B) {                                                         // whole buildings: decided by the centre of each one
+      const acc = new Map();
+      for (let i = 0; i < nv; i++) {
+        if (isNaN(E[i])) continue;
+        const k = Math.round(B.a[i * B.nc]);
+        const r = acc.get(k) || (acc.set(k, [0, 0, 0]), acc.get(k));
+        r[0] += E[i]; r[1] += N[i]; r[2]++;
+      }
+      keepBatch = new Map();
+      acc.forEach((r, k) => keepBatch.set(k, inside(r[0] / r[2], r[1] / r[2])));
+    }
+    const remap = new Int32Array(nv).fill(-1), kept = [];
+    let nvOut = 0;
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      const a0 = idx[t], a1 = idx[t + 1], a2 = idx[t + 2];
+      if (isNaN(E[a0]) || isNaN(E[a1]) || isNaN(E[a2])) continue;
+      const ok = keepBatch ? keepBatch.get(Math.round(B.a[a0 * B.nc])) : inside((E[a0] + E[a1] + E[a2]) / 3, (N[a0] + N[a1] + N[a2]) / 3);
+      if (!ok) continue;
+      for (const v of [a0, a1, a2]) if (remap[v] < 0) remap[v] = nvOut++;
+      kept.push(remap[a0], remap[a1], remap[a2]);
+    }
+    if (!kept.length) return;
+    const pos = new Float32Array(nvOut * 3), col = new Float32Array(nvOut * 3);
+    for (let v = 0; v < nv; v++) {
+      const o = remap[v];
+      if (o < 0) continue;
+      pos[o * 3] = E[v] - ctx.cE; pos[o * 3 + 1] = N[v] - ctx.cN; pos[o * 3 + 2] = H[v];
+      for (let q = 0; q < 3; q++) col[o * 3 + q] = Math.min(1, bc[q] * (C ? C.a[v * C.nc + q] : 1));
+    }
+    chunks.push({ pos, col, idx: Uint32Array.from(kept) });
+  };
+  const sc = json.scenes && json.scenes[json.scene || 0];
+  ((sc && sc.nodes) || (json.nodes ? json.nodes.map((_, i) => i) : [])).forEach((ni) => walk(ni, Cesium.Matrix4.IDENTITY));
+  return chunks;
+}
+async function x3Layer(url, label, ctx, say) {
+  const tiles = await x3CollectTiles(url, ctx.a, ctx.corr, (t) => say(label + ": " + t));
+  if (!tiles.length) return { chunks: [], tiles: 0, tris: 0 };
+  await x3Draco();
+  const all = [];
+  let done = 0, tris = 0;
+  for (let b = 0; b < tiles.length; b += 6) {
+    await Promise.all(tiles.slice(b, b + 6).map(async (t) => {
+      const ch = x3ParseTile(await x3Fetch(t.url), t.M, ctx);
+      ch.forEach((c) => { all.push(c); tris += c.idx.length / 3; });
+      done++;
+    }));
+    say(label + ": reading tiles… " + done + " / " + tiles.length);
+    if (tris > X3T.maxTriangles) throw new Error(label + ": too many triangles (" + Math.round(tris).toLocaleString() + "): draw a smaller area");
+  }
+  return { chunks: all, tiles: tiles.length, tris };
+}
+function x3Merge(chunks) {
+  let nv = 0, ni = 0;
+  chunks.forEach((c) => { nv += c.pos.length / 3; ni += c.idx.length; });
+  const pos = new Float32Array(nv * 3), col = new Float32Array(nv * 3), idx = new Uint32Array(ni);
+  let vo = 0, io = 0;
+  chunks.forEach((c) => {
+    pos.set(c.pos, vo * 3); col.set(c.col, vo * 3);
+    for (let i = 0; i < c.idx.length; i++) idx[io + i] = c.idx[i] + vo;
+    vo += c.pos.length / 3; io += c.idx.length;
+  });
+  return { pos, col, idx, nv, ni };
+}
+
+// ----- writers -----
+function buildObj(m, o) {
+  const parts = [], nv = m.nx * m.ny;
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  parts.push("# Swiss 3D Viewer export (demo)\nmtllib terrain.mtl\nusemtl terrain\n");
+  for (let i = 0; i < nv; i++) {
+    const e = o.abs ? m.E[i] : m.E[i] - o.cE, n = o.abs ? m.N[i] : m.N[i] - o.cN, h = m.H[i];
+    buf.push(o.yUp ? "v " + e.toFixed(3) + " " + h.toFixed(3) + " " + (-n).toFixed(3) + "\n"
+                   : "v " + e.toFixed(3) + " " + n.toFixed(3) + " " + h.toFixed(3) + "\n");
+    if (buf.length > 5000) flush();
+  }
+  for (let i = 0; i < nv; i++) { buf.push("vt " + m.U[i].toFixed(6) + " " + m.V[i].toFixed(6) + "\n"); if (buf.length > 5000) flush(); }
+  for (let j = 0; j < m.ny - 1; j++) for (let i = 0; i < m.nx - 1; i++) {
+    const a = j * m.nx + i + 1, b = a + 1, c = a + m.nx + 1, d = a + m.nx;
+    buf.push("f " + a + "/" + a + " " + b + "/" + b + " " + c + "/" + c + "\nf " + a + "/" + a + " " + c + "/" + c + " " + d + "/" + d + "\n");
+    if (buf.length > 3000) flush();
+  }
+  flush();
+  return new Blob(parts, { type: "text/plain" });
+}
+// OBJ of a layer (buildings, bridges): one material per (rounded) colour
+function buildObjLayer(L, o, name) {
+  const parts = [], keys = new Uint16Array(L.ni / 3), used = new Set();
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  for (let t = 0; t < keys.length; t++) {
+    let r = 0, g = 0, b = 0;
+    for (let q = 0; q < 3; q++) { const v = L.idx[t * 3 + q]; r += L.col[v * 3]; g += L.col[v * 3 + 1]; b += L.col[v * 3 + 2]; }
+    keys[t] = (Math.round(r / 3 * 31) << 10) | (Math.round(g / 3 * 31) << 5) | Math.round(b / 3 * 31);
+    used.add(keys[t]);
+  }
+  parts.push("# Swiss 3D Viewer export (demo): " + name + "\nmtllib " + name + ".mtl\n");
+  for (let i = 0; i < L.nv; i++) {
+    const e = L.pos[i * 3] + (o.abs ? o.cE : 0), n = L.pos[i * 3 + 1] + (o.abs ? o.cN : 0), h = L.pos[i * 3 + 2];
+    buf.push(o.yUp ? "v " + e.toFixed(3) + " " + h.toFixed(3) + " " + (-n).toFixed(3) + "\n" : "v " + e.toFixed(3) + " " + n.toFixed(3) + " " + h.toFixed(3) + "\n");
+    if (buf.length > 5000) flush();
+  }
+  const mtl = [];
+  used.forEach((k) => {
+    parts.push("usemtl m_" + k + "\n");
+    mtl.push("newmtl m_" + k + "\nKd " + (((k >> 10) & 31) / 31).toFixed(3) + " " + (((k >> 5) & 31) / 31).toFixed(3) + " " + ((k & 31) / 31).toFixed(3) + "\nillum 1\n");
+    for (let t = 0; t < keys.length; t++) {
+      if (keys[t] !== k) continue;
+      buf.push("f " + (L.idx[t * 3] + 1) + " " + (L.idx[t * 3 + 1] + 1) + " " + (L.idx[t * 3 + 2] + 1) + "\n");
+      if (buf.length > 3000) flush();
+    }
+    flush();
+  });
+  return { obj: new Blob(parts, { type: "text/plain" }), mtl: mtl.join("\n") };
+}
+// OBJ with everything in one file: terrain (with its image) and the coloured layers as groups
+function buildObjSingle(m, layers, o) {
+  const parts = [], used = new Set(), nvT = m ? m.nx * m.ny : 0;
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  const vline = (e, n, h) => o.yUp ? "v " + e.toFixed(3) + " " + h.toFixed(3) + " " + (-n).toFixed(3) + "\n" : "v " + e.toFixed(3) + " " + n.toFixed(3) + " " + h.toFixed(3) + "\n";
+  parts.push("# Swiss 3D Viewer export (demo): terrain and layers in one file\nmtllib model.mtl\n");
+  if (m) for (let i = 0; i < nvT; i++) { buf.push(vline(o.abs ? m.E[i] : m.E[i] - o.cE, o.abs ? m.N[i] : m.N[i] - o.cN, m.H[i])); if (buf.length > 5000) flush(); }
+  layers.forEach((L) => {
+    for (let i = 0; i < L.nv; i++) { buf.push(vline(L.pos[i * 3] + (o.abs ? o.cE : 0), L.pos[i * 3 + 1] + (o.abs ? o.cN : 0), L.pos[i * 3 + 2])); if (buf.length > 5000) flush(); }
+  });
+  if (m) for (let i = 0; i < nvT; i++) { buf.push("vt " + m.U[i].toFixed(6) + " " + m.V[i].toFixed(6) + "\n"); if (buf.length > 5000) flush(); }
+  flush();
+  if (m) {
+    parts.push("g terrain\nusemtl terrain\n");
+    for (let j = 0; j < m.ny - 1; j++) for (let i = 0; i < m.nx - 1; i++) {
+      const a = j * m.nx + i + 1, b = a + 1, c = a + m.nx + 1, d = a + m.nx;
+      buf.push("f " + a + "/" + a + " " + b + "/" + b + " " + c + "/" + c + "\nf " + a + "/" + a + " " + c + "/" + c + " " + d + "/" + d + "\n");
+      if (buf.length > 3000) flush();
+    }
+    flush();
+  }
+  let vo = nvT;
+  layers.forEach((L) => {
+    const keys = new Uint16Array(L.ni / 3), set = new Set();
+    for (let t = 0; t < keys.length; t++) {
+      let r = 0, g = 0, b = 0;
+      for (let q = 0; q < 3; q++) { const v = L.idx[t * 3 + q]; r += L.col[v * 3]; g += L.col[v * 3 + 1]; b += L.col[v * 3 + 2]; }
+      keys[t] = (Math.round(r / 3 * 31) << 10) | (Math.round(g / 3 * 31) << 5) | Math.round(b / 3 * 31);
+      set.add(keys[t]); used.add(keys[t]);
+    }
+    parts.push("g " + L.name + "\n");
+    set.forEach((k) => {
+      parts.push("usemtl m_" + k + "\n");
+      for (let t = 0; t < keys.length; t++) {
+        if (keys[t] !== k) continue;
+        buf.push("f " + (vo + L.idx[t * 3] + 1) + " " + (vo + L.idx[t * 3 + 1] + 1) + " " + (vo + L.idx[t * 3 + 2] + 1) + "\n");
+        if (buf.length > 3000) flush();
+      }
+      flush();
+    });
+    vo += L.nv;
+  });
+  const mtl = [];
+  if (m) mtl.push("newmtl terrain\nKa 1 1 1\nKd 1 1 1\nillum 1\nmap_Kd model.jpg\n");
+  used.forEach((k) => mtl.push("newmtl m_" + k + "\nKd " + (((k >> 10) & 31) / 31).toFixed(3) + " " + (((k >> 5) & 31) / 31).toFixed(3) + " " + ((k & 31) / 31).toFixed(3) + "\nillum 1\n"));
+  return { obj: new Blob(parts, { type: "text/plain" }), mtl: mtl.join("\n") };
+}
+// DXF (AutoCAD exchange format, ASCII): 3DFACE per triangle, one CAD layer per content, Z up, geometry only
+function buildDxf(m, layers, o) {
+  const parts = [];
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  const cols = { TERRAIN: 3, BUILDINGS: 8, BRIDGES: 5 };
+  const names = (m ? ["TERRAIN"] : []).concat(layers.map((L) => L.name.toUpperCase()));
+  parts.push("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n" + names.length + "\n");
+  names.forEach((n) => parts.push("0\nLAYER\n2\n" + n + "\n70\n0\n62\n" + (cols[n] || 7) + "\n6\nCONTINUOUS\n"));
+  parts.push("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
+  const face = (layer, a, b, c) => {
+    buf.push("0\n3DFACE\n8\n" + layer + "\n");
+    [a, b, c, c].forEach((p, q) => buf.push((10 + q) + "\n" + p[0].toFixed(3) + "\n" + (20 + q) + "\n" + p[1].toFixed(3) + "\n" + (30 + q) + "\n" + p[2].toFixed(3) + "\n"));
+    if (buf.length > 2000) flush();
+  };
+  if (m) {
+    const P = (i) => [o.abs ? m.E[i] : m.E[i] - o.cE, o.abs ? m.N[i] : m.N[i] - o.cN, m.H[i]];
+    for (let j = 0; j < m.ny - 1; j++) for (let i = 0; i < m.nx - 1; i++) {
+      const a = j * m.nx + i, b = a + 1, c = a + m.nx + 1, d = a + m.nx;
+      face("TERRAIN", P(a), P(b), P(c)); face("TERRAIN", P(a), P(c), P(d));
+    }
+  }
+  layers.forEach((L) => {
+    const P = (v) => [L.pos[v * 3] + (o.abs ? o.cE : 0), L.pos[v * 3 + 1] + (o.abs ? o.cN : 0), L.pos[v * 3 + 2]];
+    for (let t = 0; t < L.ni; t += 3) face(L.name.toUpperCase(), P(L.idx[t]), P(L.idx[t + 1]), P(L.idx[t + 2]));
+  });
+  flush();
+  parts.push("0\nENDSEC\n0\nEOF\n");
+  return new Blob(parts, { type: "application/dxf" });
+}
+// glTF: the terrain (with its image) and any number of coloured layers in one file
+async function buildGlb(m, o, jpegBlob, layers) {
+  const chunks = [], views = [], accessors = [], nodes = [], meshes = [], materials = [];
+  let len = 0;
+  const addView = (u8, target) => {
+    const off = len; chunks.push(u8); len += u8.byteLength;
+    const pad = (4 - (len % 4)) % 4; if (pad) { chunks.push(new Uint8Array(pad)); len += pad; }
+    views.push({ buffer: 0, byteOffset: off, byteLength: u8.byteLength, ...(target ? { target } : {}) });
+    return views.length - 1;
+  };
+  const addAcc = (typed, ct, type, target, minmax) => {
+    const v = addView(new Uint8Array(typed.buffer, typed.byteOffset, typed.byteLength), target);
+    accessors.push({ bufferView: v, componentType: ct, count: typed.length / { SCALAR: 1, VEC2: 2, VEC3: 3 }[type], type, ...(minmax || {}) });
+    return accessors.length - 1;
+  };
+  const bounds = (pos) => {
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pos.length; i += 3) for (let q = 0; q < 3; q++) { if (pos[i + q] < mn[q]) mn[q] = pos[i + q]; if (pos[i + q] > mx[q]) mx[q] = pos[i + q]; }
+    return { min: mn, max: mx };
+  };
+  const extUsed = [], root = o.abs ? [o.cE, 0, -o.cN] : [0, 0, 0];
+  let images, textures, samplers;
+  if (m) {
+    const nv = m.nx * m.ny, ni = (m.nx - 1) * (m.ny - 1) * 6;
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(ni);
+    for (let j = 0; j < m.ny; j++) for (let i = 0; i < m.nx; i++) {
+      const t = j * m.nx + i, iL = Math.max(i - 1, 0), iR = Math.min(i + 1, m.nx - 1), jD = Math.max(j - 1, 0), jU = Math.min(j + 1, m.ny - 1);
+      const dzE = (m.H[j * m.nx + iR] - m.H[j * m.nx + iL]) / ((iR - iL) * m.dx), dzN = (m.H[jU * m.nx + i] - m.H[jD * m.nx + i]) / ((jU - jD) * m.dy);
+      const l = Math.hypot(dzE, dzN, 1);
+      pos[t * 3] = m.E[t] - o.cE; pos[t * 3 + 1] = m.H[t]; pos[t * 3 + 2] = -(m.N[t] - o.cN);     // glTF is Y up: x = east, y = height, z = -north
+      nor[t * 3] = -dzE / l; nor[t * 3 + 1] = 1 / l; nor[t * 3 + 2] = dzN / l;
+      uv[t * 2] = m.U[t]; uv[t * 2 + 1] = 1 - m.V[t];
+    }
+    let w = 0;
+    for (let j = 0; j < m.ny - 1; j++) for (let i = 0; i < m.nx - 1; i++) {
+      const a = j * m.nx + i, b = a + 1, c = a + m.nx + 1, d = a + m.nx;
+      idx[w++] = a; idx[w++] = b; idx[w++] = c; idx[w++] = a; idx[w++] = c; idx[w++] = d;
+    }
+    const aI = addAcc(idx, 5125, "SCALAR", 34963), aP = addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), aN = addAcc(nor, 5126, "VEC3", 34962), aU = addAcc(uv, 5126, "VEC2", 34962);
+    const iv = addView(new Uint8Array(await jpegBlob.arrayBuffer()));
+    images = [{ bufferView: iv, mimeType: "image/jpeg" }]; textures = [{ source: 0, sampler: 0 }];
+    samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }];
+    materials.push({ pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true, extensions: { KHR_materials_unlit: {} } });
+    meshes.push({ primitives: [{ attributes: { POSITION: aP, NORMAL: aN, TEXCOORD_0: aU }, indices: aI, material: materials.length - 1, mode: 4 }] });
+    nodes.push({ name: "terrain", mesh: meshes.length - 1, translation: root });
+    extUsed.push("KHR_materials_unlit");
+  }
+  (layers || []).forEach((L) => {
+    const pos = new Float32Array(L.nv * 3);
+    for (let i = 0; i < L.nv; i++) { pos[i * 3] = L.pos[i * 3]; pos[i * 3 + 1] = L.pos[i * 3 + 2]; pos[i * 3 + 2] = -L.pos[i * 3 + 1]; }
+    const aI = addAcc(L.idx, 5125, "SCALAR", 34963), aP = addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), aC = addAcc(L.col, 5126, "VEC3", 34962);
+    materials.push({ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true });
+    meshes.push({ name: L.name, primitives: [{ attributes: { POSITION: aP, COLOR_0: aC }, indices: aI, material: materials.length - 1, mode: 4 }] });
+    nodes.push({ name: L.name, mesh: meshes.length - 1, translation: root });
+  });
+  const json = {
+    asset: { version: "2.0", generator: "Swiss 3D Viewer (demo)" },
+    scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, materials, accessors, bufferViews: views, buffers: [{ byteLength: len }],
+    ...(extUsed.length ? { extensionsUsed: extUsed } : {}), ...(images ? { images, textures, samplers } : {})
+  };
+  let jb = new TextEncoder().encode(JSON.stringify(json));
+  const jp = Math.ceil(jb.length / 4) * 4;
+  if (jp !== jb.length) { const t = new Uint8Array(jp).fill(0x20); t.set(jb); jb = t; }
+  const head = new DataView(new ArrayBuffer(20));
+  head.setUint32(0, 0x46546C67, true); head.setUint32(4, 2, true); head.setUint32(8, 12 + 8 + jb.length + 8 + len, true);
+  head.setUint32(12, jb.length, true); head.setUint32(16, 0x4E4F534A, true);
+  const binHead = new DataView(new ArrayBuffer(8));
+  binHead.setUint32(0, len, true); binHead.setUint32(4, 0x004E4942, true);
+  return new Blob([head, jb, binHead, ...chunks], { type: "model/gltf-binary" });
+}
+
+// ----- the export -----
+async function exportTerrain3D() {
+  const a = x3Area;
+  if (!a) return;
+  btnX3Export.disabled = true;
+  const say = (t) => { x3Status.textContent = t; };
+  try {
+    await x3Libs();
+    if (!swissTerrain) throw new Error("the terrain is not loaded yet");
+    const wantT = x3Terrain.checked, which = x3ImageWhich();
+    const s = +x3Grid.value, w = a.e1 - a.e0, h = a.n1 - a.n0;
+    const cE = (a.e0 + a.e1) / 2, cN = (a.n0 + a.n1) / 2;
+    say("Preparing coordinates…");
+    const corr = await x3Reframe(cE, cN);
+    let m = null, tex = null;
+    if (wantT) {
+      const nx = Math.floor(w / s) + 1, ny = Math.floor(h / s) + 1, dx = w / (nx - 1), dy = h / (ny - 1);
+      const cart = new Array(nx * ny);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const [lon, lat] = x3Conv.toWgs.forward([a.e0 + i * dx - corr.dE, a.n0 + j * dy - corr.dN]);
+        cart[j * nx + i] = Cesium.Cartographic.fromDegrees(lon, lat, NaN);
+      }
+      await x3Sample(cart, say);
+      let lonMin = Infinity, lonMax = -Infinity, latMin = Infinity, latMax = -Infinity;
+      cart.forEach((c) => {
+        if (c.longitude < lonMin) lonMin = c.longitude; if (c.longitude > lonMax) lonMax = c.longitude;
+        if (c.latitude < latMin) latMin = c.latitude; if (c.latitude > latMax) latMax = c.latitude;
+      });
+      tex = await x3Texture(lonMin, lonMax, latMin, latMax, +x3Tex.value, say, which);
+      say("Building the terrain…");
+      const nv = nx * ny;
+      m = { nx, ny, dx, dy, E: new Float64Array(nv), N: new Float64Array(nv), H: new Float64Array(nv), U: new Float32Array(nv), V: new Float32Array(nv) };
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const t = j * nx + i, c = cart[t];
+        m.E[t] = a.e0 + i * dx; m.N[t] = a.n0 + j * dy; m.H[t] = c.height + corr.dH;
+        m.U[t] = (c.longitude - lonMin) / (lonMax - lonMin); m.V[t] = (c.latitude - latMin) / (latMax - latMin);
+      }
+    }
+    const ctx = { a, corr, cE, cN };
+    const layers = [], notes = [];
+    for (const [want, name, label, url] of [[x3Bld.checked, "buildings", "Buildings", CONFIG.buildings], [x3Brg.checked, "bridges", "Bridges", CONFIG.bridges]]) {
+      if (!want) continue;
+      const r = await x3Layer(url, label, ctx, say);
+      if (!r.chunks.length) { notes.push(label + ": nothing found inside the area"); continue; }
+      const L = x3Merge(r.chunks); L.name = name; layers.push(L);
+      notes.push(label + ": " + Math.round(L.ni / 3).toLocaleString() + " triangles from " + r.tiles + " tiles");
+    }
+    const o = { abs: x3Coord.value === "abs", yUp: x3Up.value === "y", cE, cN };
+    const zip = new JSZip();
+    if (x3Glb.checked) { say("Writing glTF…"); zip.file("model.glb", await buildGlb(m, o, tex && tex.blob, layers)); }
+    if (x3Obj.checked) {
+      say("Writing OBJ…");
+      if (m) {
+        zip.file("terrain.obj", buildObj(m, o));
+        zip.file("terrain.mtl", "newmtl terrain\nKa 1 1 1\nKd 1 1 1\nillum 1\nmap_Kd terrain.jpg\n");
+        zip.file("terrain.jpg", tex.blob);
+      }
+      layers.forEach((L) => { const r = buildObjLayer(L, o, L.name); zip.file(L.name + ".obj", r.obj); zip.file(L.name + ".mtl", r.mtl); });
+    }
+    if (x3ObjOne.checked) {
+      say("Writing single OBJ…");
+      const r = buildObjSingle(m, layers, o);
+      zip.file("model.obj", r.obj); zip.file("model.mtl", r.mtl);
+      if (m) zip.file("model.jpg", tex.blob);
+    }
+    if (x3Dxf.checked) { say("Writing DXF…"); zip.file("model.dxf", buildDxf(m, layers, o)); }
+    const f1 = (v) => v.toFixed(1);
+    zip.file("README.txt", [
+      "Swiss 3D Viewer export (demo)",
+      "Created: " + new Date().toISOString(),
+      "",
+      "Area (CH1903+ / LV95, EPSG:2056): E " + f1(a.e0) + " to " + f1(a.e1) + ", N " + f1(a.n0) + " to " + f1(a.n1) + " (" + Math.round(w) + " x " + Math.round(h) + " m)",
+      "Content: " + [m ? "terrain mesh, grid spacing " + s + " m, with " + (which === "map" ? "map image (swissTLM3D)" : "aerial image (swissimage)") + " (" + tex.W + " x " + tex.H + " px)" : null].concat(notes).filter(Boolean).join("; "),
+      "Buildings and bridges are exported as coloured surfaces (no textures). Whole buildings are kept when their centre lies inside the area.",
+      "Coordinates: " + (o.abs ? "absolute LV95" : "local origin at the area centre, E " + f1(cE) + ", N " + f1(cN) + " (heights are not shifted)"),
+      "Horizontal position: swisstopo approximate formulas (about 1 m)" + (corr.refined ? ", corrected at the area centre with swisstopo REFRAME (dE " + corr.dE.toFixed(2) + " m, dN " + corr.dN.toFixed(2) + " m)" : " (REFRAME was not reachable: accuracy about 1 m)"),
+      "Heights: " + (corr.heightsLn02 ? "LN02, converted from ellipsoidal heights with the geoid offset at the area centre (" + corr.dH.toFixed(2) + " m)" : "ellipsoidal (WGS84), as in the viewer: the conversion to LN02 was not available"),
+      "Files: model.glb (glTF), terrain.obj / buildings.obj / bridges.obj (one OBJ per content), model.obj (everything in one OBJ), model.dxf (CAD, geometry only: 3DFACE triangles on layers TERRAIN, BUILDINGS, BRIDGES; Z up; no image), as chosen",
+      "OBJ axes: " + (o.yUp ? "Y up (x = east, y = height, z = -north)" : "Z up (x = east, y = north, z = height)"),
+      "glTF axes: Y up (x = east, y = height, z = -north)" + (o.abs ? "; the node translation holds the LV95 origin, the meshes themselves are relative to the area centre" : ""),
+      "",
+      "Terrain: swissALTI3D, from the swisstopo Cesium terrain service (ch.swisstopo.terrain.3d)",
+      "Image: " + (which === "map" ? "swissTLM3D map" : "swissimage") + ", swisstopo",
+      "Buildings: swissBUILDINGS3D, bridges: swissTLM3D, swisstopo",
+      "(c) swisstopo - Abgeleitete Modelle / Modeles derives (TGMM)",
+      "Demo data: please check the terms of use before sharing."
+    ].join("\r\n"));
+    say("Packing…");
+    const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 3 } });
+    const name = "swiss3d-export-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".zip";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob); link.download = name;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    say("Saved " + name + " (" + (blob.size / 1048576).toFixed(1) + " MB). " + notes.join(". ") + (tex && tex.failed ? ". " + tex.failed + " image tiles missing" : ""));
+  } catch (e) {
+    console.error(e);
+    say("Export failed: " + (e.message || e));
+  } finally {
+    x3Update();
+  }
+}
+btnX3Export.addEventListener("click", exportTerrain3D);
+</script>
+</body>
+</html>
