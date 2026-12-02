@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://wmts20.geo.admin.ch" crossorigin>
 <link rel="preconnect" href="https://wmts10.geo.admin.ch" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<title>TEST - Swiss 3D Viewer</title>
+<title>Swiss 3D Viewer</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.133.1/Build/Cesium/Widgets/widgets.css">
 <script src="https://cdn.jsdelivr.net/npm/cesium@1.133.1/Build/Cesium/Cesium.js"></script>
 <style>
@@ -105,7 +105,7 @@
   #cesiumContainer { bottom: var(--profH, 0px); }
   .panel { max-height: calc(100% - 100px - var(--profH, 0px)); }
   .info-panel { max-height: calc(100% - 190px - var(--profH, 0px)); }
-  #nav, #status, #testBadge { margin-bottom: var(--profH, 0px); }
+  #nav, #status { margin-bottom: var(--profH, 0px); }
   #profilePanel { position: absolute; left: 0; right: 0; bottom: 0; height: 270px; z-index: 20; box-sizing: border-box; display: flex; flex-direction: column;
                   background: var(--bg); border-top: 3px solid var(--accent); box-shadow: var(--shadow); }
   #profilePanel[hidden] { display: none; }
@@ -154,7 +154,6 @@
   #searchResults .hint { margin: 4px 0 0; }
   @media (max-width: 600px) { .info-panel { top: auto; bottom: 88px; left: 12px; right: 12px; width: auto; max-height: 38%; } }
   @media (max-width: 600px) { .panel { width: calc(100% - 24px); max-height: 45%; } }
-  #testBadge { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 50; background: #d8232a; color: #fff; font: 700 11px/1 sans-serif; padding: 4px 8px; border-radius: 3px; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -267,7 +266,6 @@
     <button id="btnAllAttrs" hidden>Show all attributes</button>
   </section>
 </div>
-<div id="testBadge">TEST VERSION</div>
 <div id="profilePanel" hidden>
   <div id="profHead">
     <span id="profTitle">Profile</span>
