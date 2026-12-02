@@ -101,6 +101,14 @@
   .tool-pop button { margin-top: 6px; }
   .info-panel.behind { display: none !important; }
   #measureResult { white-space: pre-line; }
+  #profilePanel { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); z-index: 14; width: min(680px, calc(100vw - 100px)); }
+  #profilePanel[hidden] { display: none; }
+  #profilePanel h1 { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; }
+  #profilePanel h1 button { padding: 0 8px; line-height: 1.4; }
+  #profStats { padding: 0 12px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  #profCanvas { display: block; width: 100%; height: 170px; touch-action: none; }
+  #profNote { margin: 0; padding: 0 12px 6px; }
+  #profNote:empty { display: none; }
 
   .layer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .layer-row label { flex: 1; }
@@ -131,7 +139,7 @@
   #searchResults .hint { margin: 4px 0 0; }
   @media (max-width: 600px) { .info-panel { top: auto; bottom: 88px; left: 12px; right: 12px; width: auto; max-height: 38%; } }
   @media (max-width: 600px) { .panel { width: calc(100% - 24px); max-height: 45%; } }
-  #testBadge { position: fixed; left: 50%; bottom: 62px; transform: translateX(-50%); z-index: 50; background: #d8232a; color: #fff; font: 700 11px/1 sans-serif; padding: 4px 8px; border-radius: 3px; pointer-events: none; }
+  #testBadge { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 50; background: #d8232a; color: #fff; font: 700 11px/1 sans-serif; padding: 4px 8px; border-radius: 3px; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -169,6 +177,7 @@
     <summary>Base map</summary>
     <label><input type="radio" name="basemap" value="aerial" checked> Aerial imagery (swissimage)</label>
     <label><input type="radio" name="basemap" value="map"> Map (swissTLM3D)</label>
+    <label><input type="radio" name="basemap" value="hill"> Hillshade (swissALTI3D)</label>
   </details>
 
   <details class="cat" open>
@@ -244,6 +253,12 @@
   </section>
 </div>
 <div id="testBadge">TEST VERSION</div>
+<div class="panel" id="profilePanel" hidden>
+  <h1><span id="profTitle">Height profile</span><button id="btnProfClose" aria-label="Close" title="Close">×</button></h1>
+  <div id="profStats"></div>
+  <canvas id="profCanvas"></canvas>
+  <p class="hint" id="profNote"></p>
+</div>
 <div id="tools" role="toolbar" aria-label="Tools">
   <div class="tool">
     <button id="toolHome" title="Back to the start view" aria-label="Back to the start view">
@@ -258,8 +273,9 @@
       <h3><span>Measure distance</span><button class="pop-x" data-close="popMeasure" aria-label="Close" title="Close">×</button></h3>
       <button id="btnMeasure">Start measuring</button>
       <button id="btnClear">Clear</button>
+      <button id="btnProfile" disabled>Height profile</button>
       <div id="measureResult"></div>
-      <p class="hint">Left-click to add points, right-click to finish. Closing this window stops measuring; the line stays until you clear it.</p>
+      <p class="hint">Left-click to add points, right-click to finish. Closing this window stops measuring; the line stays until you clear it. The height profile follows the path as seen from above.</p>
     </div>
   </div>
   <div class="tool">
@@ -342,7 +358,8 @@ const CONFIG = {
   dsm: "https://test-s3-bucket.cesium.fsdi.admin.ch/3D_Viewer_min/data/DSM_Mesh/Fribourg_reproj/tileset.json",   // demo mesh, local coverage
   imagery: {
     aerial: "https://wmts20.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/current/4326/{z}/{x}/{y}.jpeg",
-    map: "https://wmts10.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-karte-farbe.3d/default/current/4326/{z}/{x}/{y}.jpeg"
+    map: "https://wmts10.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-karte-farbe.3d/default/current/4326/{z}/{x}/{y}.jpeg",
+    hill: "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissalti3d-reliefschattierung/default/current/4326/{z}/{x}/{y}.png"
   },
   // Rough extent of Switzerland (west, south, east, north in degrees)
   rectangle: [5.013926957923385, 45.35600133779394, 11.477436312994008, 48.27502358353741],
@@ -391,13 +408,14 @@ function makeImagery(url) {
     credit: "© swisstopo"
   }));
 }
-const imagery = { aerial: makeImagery(CONFIG.imagery.aerial), map: makeImagery(CONFIG.imagery.map) };
-imagery.map.show = false;
-[imagery.aerial, imagery.map].forEach((l) =>
+const imagery = { aerial: makeImagery(CONFIG.imagery.aerial), map: makeImagery(CONFIG.imagery.map), hill: makeImagery(CONFIG.imagery.hill) };
+imagery.map.show = false; imagery.hill.show = false;
+[imagery.aerial, imagery.map, imagery.hill].forEach((l) =>
   l.imageryProvider.errorEvent.addEventListener((e) => setStatus("Imagery error: " + e.message))
 );
 viewer.imageryLayers.add(imagery.aerial);
 viewer.imageryLayers.add(imagery.map);
+viewer.imageryLayers.add(imagery.hill);
 // Hiking trails: swisstopo WMTS in Web Mercator, drawn on top of the base map (off by default)
 const hiking = new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({
   url: "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-wanderwege/default/current/3857/{z}/{x}/{y}.png",
@@ -415,6 +433,7 @@ document.querySelectorAll('input[name="basemap"]').forEach((r) =>
   r.addEventListener("change", () => {
     imagery.aerial.show = r.value === "aerial" && r.checked;
     imagery.map.show = r.value === "map" && r.checked;
+    imagery.hill.show = r.value === "hill" && r.checked;
     scene.requestRender();
   })
 );
@@ -1604,6 +1623,8 @@ function measureText(list) {                      // 3D length, horizontal lengt
 function clearMeasure() {
   measureEntities.forEach((e) => viewer.entities.remove(e));
   measureEntities = []; points = []; cursorPos = null; lineEntity = null;
+  if (typeof closeProfile === "function") closeProfile();
+  btnProfile.disabled = true;
   scene.requestRender();
   resultEl.textContent = "";
 }
@@ -1657,6 +1678,7 @@ handler.setInputAction((click) => {
                  disableDepthTestDistance: Number.POSITIVE_INFINITY }
       }));
       resultEl.textContent = measureText(points);
+      btnProfile.disabled = false;
     }
   } else {
     let picked;
@@ -1682,7 +1704,137 @@ handler.setInputAction(() => {
   if (!measuring) return;
   setMeasuring(false);
   resultEl.textContent = measureText(points);
+  if (points.length > 1) showProfile();
 }, Cesium.ScreenSpaceEventType.RIGHT_CLICK);
+
+// ---------- Height profile along the measured path ----------
+const profPanel = $("profilePanel"), profCanvas = $("profCanvas"), profStats = $("profStats"), profNote = $("profNote"), btnProfile = $("btnProfile");
+let prof = null, profMarker = null, profHover = -1, profToken = 0;
+const PROFILE_URL = "https://api3.geo.admin.ch/rest/services/profile.json";
+function profileLv95(list) {                      // measured points -> LV95 coordinates
+  return list.map((c) => { const g = Cesium.Cartographic.fromCartesian(c); return X3C.toLv95.forward([Cesium.Math.toDegrees(g.longitude), Cesium.Math.toDegrees(g.latitude)]); });
+}
+async function profileFromService(en, n) {
+  const url = PROFILE_URL + "?geom=" + encodeURIComponent(JSON.stringify({ type: "LineString", coordinates: en.map((p) => [+p[0].toFixed(2), +p[1].toFixed(2)]) })) +
+              "&sr=2056&nb_points=" + n + "&distinct_points=true";
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("profile service " + r.status);
+  const j = await r.json();
+  if (!Array.isArray(j) || j.length < 2) throw new Error("profile service returned no data");
+  return j.map((q) => ({ d: q.dist, E: q.easting, N: q.northing, h: q.alts ? (q.alts.DTM2 != null ? q.alts.DTM2 : q.alts.COMB != null ? q.alts.COMB : Object.values(q.alts)[0]) : NaN }))
+          .filter((q) => isFinite(q.h));
+}
+async function profileFromTerrain(en, n) {        // fallback: heights from the viewer's terrain (ellipsoidal)
+  const seg = [], cum = [0];
+  for (let i = 1; i < en.length; i++) cum.push(cum[i - 1] + Math.hypot(en[i][0] - en[i - 1][0], en[i][1] - en[i - 1][1]));
+  const total = cum[cum.length - 1], pts = [];
+  for (let k = 0; k < n; k++) {
+    const d = total * k / (n - 1); let i = 1; while (i < cum.length - 1 && cum[i] < d) i++;
+    const t = cum[i] > cum[i - 1] ? (d - cum[i - 1]) / (cum[i] - cum[i - 1]) : 0;
+    pts.push({ d, E: en[i - 1][0] + t * (en[i][0] - en[i - 1][0]), N: en[i - 1][1] + t * (en[i][1] - en[i - 1][1]) });
+  }
+  const carts = pts.map((q) => { const [lo, la] = X3C.toWgs.forward([q.E, q.N]); return Cesium.Cartographic.fromDegrees(lo, la); });
+  await Cesium.sampleTerrainMostDetailed(swissTerrain || viewer.terrainProvider, carts);
+  pts.forEach((q, i) => { q.h = carts[i].height; });
+  return pts.filter((q) => isFinite(q.h));
+}
+function profileStats(P) {
+  let up = 0, down = 0, mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < P.length; i++) {
+    if (P[i].h < mn) mn = P[i].h; if (P[i].h > mx) mx = P[i].h;
+    if (i) { const dh = P[i].h - P[i - 1].h; if (dh > 0) up += dh; else down -= dh; }
+  }
+  return { up, down, mn, mx, len: P[P.length - 1].d };
+}
+async function showProfile() {
+  if (points.length < 2) return;
+  const my = ++profToken;
+  profPanel.hidden = false; profNote.textContent = ""; profStats.textContent = "Loading the profile…"; prof = null; drawProfile();
+  const en = profileLv95(points);
+  let len = 0; for (let i = 1; i < en.length; i++) len += Math.hypot(en[i][0] - en[i - 1][0], en[i][1] - en[i - 1][1]);
+  const n = Math.max(50, Math.min(600, Math.round(len / 2)));
+  let P, src;
+  try { P = await profileFromService(en, n); src = "swisstopo elevation profile (swissALTI3D), heights in metres above sea level (LN02)"; }
+  catch (e) {
+    console.error(e);
+    try { P = await profileFromTerrain(en, n); src = "profile service not reachable: heights taken from the viewer terrain (ellipsoidal heights, a few metres above sea-level heights)"; }
+    catch (e2) { if (my === profToken) profStats.textContent = "Profile failed: " + (e2.message || e2); return; }
+  }
+  if (my !== profToken) return;
+  prof = { P, st: profileStats(P) };
+  const st = prof.st, f = (v) => Math.round(v).toLocaleString("en").replace(/,/g, "’");
+  profStats.innerHTML = "<span>Length " + fmt(st.len) + "</span><span>Min " + f(st.mn) + " m</span><span>Max " + f(st.mx) + " m</span><span>Ascent +" + f(st.up) + " m</span><span>Descent −" + f(st.down) + " m</span>";
+  profNote.textContent = src + ". Move the mouse over the chart to see the point in the 3D view.";
+  profHover = -1; drawProfile(); scene.requestRender();
+}
+function niceStep(range, n) {
+  const raw = range / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
+}
+function drawProfile() {
+  const dpr = window.devicePixelRatio || 1, W = profCanvas.clientWidth, H = profCanvas.clientHeight;
+  if (!W || !H) return;
+  profCanvas.width = Math.round(W * dpr); profCanvas.height = Math.round(H * dpr);
+  const g = profCanvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  if (!prof) return;
+  const css = getComputedStyle(document.documentElement), fg = css.getPropertyValue("--fg").trim(), muted = css.getPropertyValue("--muted").trim(), line = css.getPropertyValue("--line").trim(), acc = css.getPropertyValue("--accent").trim();
+  const P = prof.P, st = prof.st, L = 46, R = 12, T = 8, B = 22, w = W - L - R, h = H - T - B;
+  const pad = Math.max(2, (st.mx - st.mn) * 0.08), y0 = st.mn - pad, y1 = st.mx + pad, dmax = st.len || 1;
+  const X = (d) => L + d / dmax * w, Y = (v) => T + (1 - (v - y0) / (y1 - y0)) * h;
+  g.font = "11px sans-serif"; g.fillStyle = muted; g.strokeStyle = line; g.lineWidth = 1;
+  const ys = niceStep(y1 - y0, 4);
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (let v = Math.ceil(y0 / ys) * ys; v <= y1; v += ys) { const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + w, y); g.stroke(); g.fillText(Math.round(v) + " m", L - 4, y); }
+  const xs = niceStep(dmax, Math.max(2, Math.floor(w / 90)));
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (let d = 0; d <= dmax + 1e-6; d += xs) { const x = Math.round(X(d)) + .5; g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + h); g.stroke(); g.fillText(dmax >= 1000 ? (d / 1000).toFixed(xs >= 1000 ? 0 : 1) + " km" : Math.round(d) + " m", x, T + h + 4); }
+  g.beginPath(); g.moveTo(X(P[0].d), T + h);
+  P.forEach((q) => g.lineTo(X(q.d), Y(q.h)));
+  g.lineTo(X(P[P.length - 1].d), T + h); g.closePath();
+  g.fillStyle = acc + "33"; g.fill();
+  g.beginPath(); P.forEach((q, i) => (i ? g.lineTo(X(q.d), Y(q.h)) : g.moveTo(X(q.d), Y(q.h))));
+  g.strokeStyle = acc; g.lineWidth = 2; g.stroke();
+  if (profHover >= 0) {
+    const q = P[profHover], x = X(q.d), y = Y(q.h);
+    g.strokeStyle = fg; g.lineWidth = 1; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + h); g.stroke(); g.setLineDash([]);
+    g.fillStyle = acc; g.beginPath(); g.arc(x, y, 4, 0, 6.2832); g.fill();
+    const prev = P[Math.max(0, profHover - 1)], next = P[Math.min(P.length - 1, profHover + 1)];
+    const slope = next.d > prev.d ? (next.h - prev.h) / (next.d - prev.d) * 100 : 0;
+    const txt = fmt(q.d) + "  |  " + q.h.toFixed(1) + " m  |  slope " + (slope >= 0 ? "+" : "−") + Math.abs(slope).toFixed(0) + " %";
+    g.font = "12px sans-serif"; const tw = g.measureText(txt).width + 12, tx = Math.min(Math.max(x - tw / 2, L), L + w - tw);
+    g.fillStyle = "rgba(0,0,0,.75)"; g.fillRect(tx, T + 2, tw, 20);
+    g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(txt, tx + 6, T + 12);
+  }
+}
+function profMarkerAt(i) {
+  if (i < 0 || !prof) { if (profMarker) profMarker.show = false; scene.requestRender(); return; }
+  const q = prof.P[i], [lo, la] = X3C.toWgs.forward([q.E, q.N]);
+  const c = Cesium.Cartographic.fromDegrees(lo, la);
+  let h = scene.globe.getHeight(c);                // terrain height of the loaded tiles
+  if (h === undefined) h = 0;
+  const p3 = Cesium.Cartesian3.fromDegrees(lo, la, h);
+  if (!profMarker) profMarker = viewer.entities.add({ position: p3, point: { pixelSize: 11, color: Cesium.Color.fromCssColorString("#d8232a"), outlineColor: Cesium.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+  profMarker.position = p3; profMarker.show = true; scene.requestRender();
+}
+function profMove(ev) {
+  if (!prof) return;
+  const r = profCanvas.getBoundingClientRect(), L = 46, R = 12, w = r.width - L - R;
+  const d = (ev.clientX - r.left - L) / w * (prof.st.len || 1);
+  let lo = 0, hi = prof.P.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (prof.P[mid].d < d) lo = mid; else hi = mid; }
+  const i = d <= 0 ? 0 : d >= prof.st.len ? prof.P.length - 1 : (d - prof.P[lo].d < prof.P[hi].d - d ? lo : hi);
+  if (i !== profHover) { profHover = i; drawProfile(); profMarkerAt(i); }
+}
+function closeProfile() {
+  profToken++; profPanel.hidden = true; prof = null; profHover = -1;
+  if (profMarker) { profMarker.show = false; scene.requestRender(); }
+}
+profCanvas.addEventListener("pointermove", profMove);
+profCanvas.addEventListener("pointerdown", profMove);
+profCanvas.addEventListener("pointerleave", () => { profHover = -1; drawProfile(); profMarkerAt(-1); });
+$("btnProfClose").addEventListener("click", closeProfile);
+btnProfile.addEventListener("click", showProfile);
+window.addEventListener("resize", () => { if (!profPanel.hidden) drawProfile(); });
 
 // ---------- Export 3D data: terrain with aerial imagery as glTF and OBJ ----------
 const X3 = {
@@ -1796,10 +1948,10 @@ async function startAreaDrawing() {
 btnAreaDraw.addEventListener("click", startAreaDrawing);
 btnAreaClear.addEventListener("click", () => { endAreaDrawing(); clearArea(); x3Update(); });
 
-const x3ImageWhich = () => (imagery.map.show ? "map" : "aerial");
+const x3ImageWhich = () => (imagery.hill.show ? "hill" : imagery.map.show ? "map" : "aerial");
 function x3Update() {
   const a = x3Area;
-  x3Img.textContent = x3Terrain.checked ? "Image: " + (x3ImageWhich() === "map" ? "the map (swissTLM3D), as shown now" : "the aerial photo (swissimage), as shown now") + ". Change it under Base map." : "";
+  x3Img.textContent = x3Terrain.checked ? "Image: " + (x3ImageWhich() === "map" ? "the map (swissTLM3D), as shown now" : x3ImageWhich() === "hill" ? "the hillshade (swissALTI3D), as shown now" : "the aerial photo (swissimage), as shown now") + ". Change it under Base map." : "";
   if (!a) {
     if (!areaDrawing) areaInfo.textContent = "Click “Draw area”, then two corners on the map (maximum 1 km²).";
     x3Est.textContent = ""; btnX3Export.disabled = true;
@@ -2445,7 +2597,7 @@ async function exportTerrain3D() {
       "Created: " + new Date().toISOString(),
       "",
       "Area (CH1903+ / LV95, EPSG:2056): E " + f1(a.e0) + " to " + f1(a.e1) + ", N " + f1(a.n0) + " to " + f1(a.n1) + " (" + Math.round(w) + " x " + Math.round(h) + " m)",
-      "Content: " + [m ? "terrain mesh, grid spacing " + s + " m, with " + (which === "map" ? "map image (swissTLM3D)" : "aerial image (swissimage)") + " (" + tex.W + " x " + tex.H + " px)" : null].concat(notes).filter(Boolean).join("; "),
+      "Content: " + [m ? "terrain mesh, grid spacing " + s + " m, with " + (which === "map" ? "map image (swissTLM3D)" : which === "hill" ? "hillshade image (swissALTI3D)" : "aerial image (swissimage)") + " (" + tex.W + " x " + tex.H + " px)" : null].concat(notes).filter(Boolean).join("; "),
       "Buildings and bridges are exported as coloured surfaces (no textures). Whole buildings are kept when their centre lies inside the area.",
       "Coordinates: " + (o.abs ? "absolute LV95" : "local origin at the area centre, E " + f1(cE) + ", N " + f1(cN) + " (heights are not shifted)"),
       "Horizontal position: swisstopo approximate formulas (about 1 m)" + (corr.refined ? ", corrected at the area centre with swisstopo REFRAME (dE " + corr.dE.toFixed(2) + " m, dN " + corr.dN.toFixed(2) + " m)" : " (REFRAME was not reachable: accuracy about 1 m)"),
@@ -2455,7 +2607,7 @@ async function exportTerrain3D() {
       "glTF axes: Y up (x = east, y = height, z = -north)" + (o.abs ? "; the node translation holds the LV95 origin, the meshes themselves are relative to the area centre" : ""),
       "",
       "Terrain: swissALTI3D, from the swisstopo Cesium terrain service (ch.swisstopo.terrain.3d)",
-      "Image: " + (which === "map" ? "swissTLM3D map" : "swissimage") + ", swisstopo",
+      "Image: " + (which === "map" ? "swissTLM3D map" : which === "hill" ? "swissALTI3D hillshade" : "swissimage") + ", swisstopo",
       "Buildings: swissBUILDINGS3D, bridges: swissTLM3D, swisstopo",
       "(c) swisstopo - Abgeleitete Modelle / Modeles derives (TGMM)",
       "Demo data: please check the terms of use before sharing."
