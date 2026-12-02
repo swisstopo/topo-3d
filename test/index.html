@@ -332,6 +332,7 @@
       <label><input type="checkbox" id="x3Bld" checked> Buildings (swissBUILDINGS3D)</label>
       <label><input type="checkbox" id="x3Brg"> Bridges and structures (swissTLM3D)</label>
       <label><input type="checkbox" id="x3Veg"> Vegetation (trees)</label>
+      <label><input type="checkbox" id="x3VegFull"> glTF: write every tree in full</label>
       <p class="hint">Vegetation: glTF keeps one tree model repeated at every tree position (small file; the model can be swapped in your 3D software). OBJ and DXF contain every tree in full and can become very large.</p>
       <label>Terrain grid
         <select id="x3Grid"><option value="10">10 m</option><option value="5" selected>5 m</option><option value="2">2 m</option><option value="1">1 m</option></select>
@@ -1905,7 +1906,7 @@ const X3 = {
 };
 const x3Grid = $("x3Grid"), x3Tex = $("x3Tex"), x3Glb = $("x3Glb"), x3Dxf = $("x3Dxf"), x3Obj = $("x3Obj"), x3Coord = $("x3Coord"), x3Up = $("x3Up");
 const areaInfo = $("areaInfo"), x3Est = $("x3Est"), x3Status = $("x3Status"), x3Img = $("x3Img");
-const x3Veg = $("x3Veg"), x3ObjOne = $("x3ObjOne"), x3Terrain = $("x3Terrain"), x3Bld = $("x3Bld"), x3Brg = $("x3Brg");
+const x3Veg = $("x3Veg"), x3VegFull = $("x3VegFull"), x3ObjOne = $("x3ObjOne"), x3Terrain = $("x3Terrain"), x3Bld = $("x3Bld"), x3Brg = $("x3Brg");
 const btnAreaDraw = $("btnAreaDraw"), btnAreaClear = $("btnAreaClear"), btnX3Export = $("btnX3Export");
 let x3Area = null, areaDrawing = null, areaEntity = null, areaPositions = [], x3LibsPromise = null, x3Conv = null;
 
@@ -2308,14 +2309,19 @@ function x3ParseTile(buf, M, ctx, opt) {
       if (mx > 1.0001) { const k = mx > 255 ? 65535 : 255; for (let i = 0; i < C.a.length; i++) C.a[i] /= k; }
     }
     if (opt && opt.local) {                                          // a model on its own (instanced tiles): Z up, no placement, nothing filtered
-      const lp = new Float32Array(nv * 3), lc = new Float32Array(nv * 3), q = new Cesium.Cartesian3();
+      const lp = new Float32Array(nv * 3), lc = new Float32Array(nv * 3), q = new Cesium.Cartesian3(), avg = [0, 0, 0];
       for (let i = 0; i < nv; i++) {
         Cesium.Cartesian3.fromElements(P.a[i * 3], P.a[i * 3 + 1], P.a[i * 3 + 2], q);
         Cesium.Matrix4.multiplyByPoint(m, q, q);
         lp[i * 3] = q.x; lp[i * 3 + 1] = -q.z; lp[i * 3 + 2] = q.y;
-        for (let k = 0; k < 3; k++) lc[i * 3 + k] = Math.min(1, bc[k] * (C ? C.a[i * C.nc + k] : 1));
+        for (let k = 0; k < 3; k++) { lc[i * 3 + k] = Math.min(1, bc[k] * (C ? C.a[i * C.nc + k] : 1)); avg[k] += lc[i * 3 + k] / nv; }
       }
-      chunks.push({ pos: lp, col: lc, idx: Uint32Array.from(idx) });
+      const bct = mat && mat.pbrMetallicRoughness && mat.pbrMetallicRoughness.baseColorTexture;
+      const tx = bct && json.textures && json.textures[bct.index];
+      const src = tx ? (tx.source !== undefined ? tx.source : tx.extensions && tx.extensions.EXT_texture_webp ? tx.extensions.EXT_texture_webp.source : undefined) : undefined;
+      const T = src !== undefined ? attrOf("TEXCOORD_" + ((bct && bct.texCoord) || 0)) : null;
+      chunks.push({ pos: lp, col: lc, idx: Uint32Array.from(idx), nv, ni: idx.length, uv: T ? Float32Array.from(T.a) : null,
+        mat: { img: T ? src : -1, kd: avg, alpha: bc[3], alphaMode: (mat && mat.alphaMode) || "OPAQUE", alphaCutoff: mat && mat.alphaCutoff !== undefined ? mat.alphaCutoff : 0.5 } });
       return;
     }
     const bk = ["_BATCHID", "BATCHID", "_batchid", "_FEATURE_ID_0"].find((k) => (dr ? dr.attrs[k] : pr.attributes[k]) !== undefined);
@@ -2366,6 +2372,18 @@ function x3ParseTile(buf, M, ctx, opt) {
   };
   const sc = json.scenes && json.scenes[json.scene || 0];
   ((sc && sc.nodes) || (json.nodes ? json.nodes.map((_, i) => i) : [])).forEach((ni) => walk(ni, Cesium.Matrix4.IDENTITY));
+  if (opt && opt.local) {                                            // the images of the model (embedded in the file)
+    chunks.images = (json.images || []).map((im) => {
+      try {
+        let bytes = null;
+        if (im.bufferView !== undefined) { const bv = json.bufferViews[im.bufferView]; bytes = new Uint8Array(bin.buffer, bin.byteOffset + (bv.byteOffset || 0), bv.byteLength).slice(); }
+        else if (im.uri && /^data:/.test(im.uri)) { const bs = atob(im.uri.slice(im.uri.indexOf(",") + 1)); bytes = new Uint8Array(bs.length); for (let i = 0; i < bs.length; i++) bytes[i] = bs.charCodeAt(i); }
+        if (!bytes) return null;
+        const mime = bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xFF ? "image/jpeg" : (bytes[0] === 0x52 && bytes[1] === 0x49) ? "image/webp" : (im.mimeType || "image/png");
+        return { bytes, mime };
+      } catch (e) { return null; }
+    });
+  }
   return chunks;
 }
 // Instanced tiles (i3dm): one tree model and a list of positions. Each tree becomes an upright copy at its position with its scale
@@ -2379,7 +2397,8 @@ async function x3ParseI3dm(buf, M, ctx, cache, tileUrl) {
     if (fmt === 1) glb = buf.slice(body);
     else glb = await x3Fetch(new URL(x3Text(buf, body, buf.byteLength - body).replace(/\0+$/, "").trim(), tileUrl).href);
     const ch = x3ParseTile(glb, null, null, { local: true });
-    const m = x3Merge(ch);
+    const m = { parts: ch, images: ch.images || [], nv: 0, ni: 0 };
+    ch.forEach((c) => { m.nv += c.nv; m.ni += c.ni; });
     if (!m.ni) throw new Error("the tree model has no triangles");
     return m;
   })();
@@ -2438,21 +2457,67 @@ async function x3VegLayer(url, ctx, say) {
   }
   return { model: await cache.p, inst: Float64Array.from(inst), tiles: tiles.length };
 }
-// every tree written out in full (for OBJ and DXF)
+// every tree written out in full (for OBJ, DXF and the "full" glTF): one group per material of the tree model
 function x3BakeVeg(veg, ctx) {
   const mi = veg.model, n = veg.inst.length / 4, tri = mi.ni / 3;
-  if (n * tri > X3T.maxTriangles) throw new Error(n.toLocaleString() + " trees x " + tri + " triangles is too large: draw a smaller area, or use glTF only");
-  const pos = new Float32Array(n * mi.nv * 3), col = new Float32Array(n * mi.nv * 3), idx = new Uint32Array(n * mi.ni);
-  for (let k = 0; k < n; k++) {
-    const E = veg.inst[k * 4] - ctx.cE, N = veg.inst[k * 4 + 1] - ctx.cN, H = veg.inst[k * 4 + 2], sc = veg.inst[k * 4 + 3], vo = k * mi.nv;
-    for (let v = 0; v < mi.nv; v++) {
-      const o = (vo + v) * 3;
-      pos[o] = E + sc * mi.pos[v * 3]; pos[o + 1] = N + sc * mi.pos[v * 3 + 1]; pos[o + 2] = H + sc * mi.pos[v * 3 + 2];
-      col[o] = mi.col[v * 3]; col[o + 1] = mi.col[v * 3 + 1]; col[o + 2] = mi.col[v * 3 + 2];
+  if (n * tri > X3T.maxTriangles) throw new Error(n.toLocaleString() + " trees x " + Math.round(tri) + " triangles is too large: draw a smaller area, or use glTF with one repeated tree");
+  const NV = n * mi.nv, pos = new Float32Array(NV * 3), col = new Float32Array(NV * 3), uv = new Float32Array(NV * 2), idx = new Uint32Array(n * mi.ni), groups = [];
+  let vb = 0, ib = 0;
+  mi.parts.forEach((pt, pi) => {
+    const i0 = ib;
+    for (let k = 0; k < n; k++) {
+      const E = veg.inst[k * 4] - ctx.cE, N = veg.inst[k * 4 + 1] - ctx.cN, H = veg.inst[k * 4 + 2], sc = veg.inst[k * 4 + 3], vo = vb + k * pt.nv;
+      for (let v = 0; v < pt.nv; v++) {
+        const o = (vo + v) * 3;
+        pos[o] = E + sc * pt.pos[v * 3]; pos[o + 1] = N + sc * pt.pos[v * 3 + 1]; pos[o + 2] = H + sc * pt.pos[v * 3 + 2];
+        col[o] = pt.col[v * 3]; col[o + 1] = pt.col[v * 3 + 1]; col[o + 2] = pt.col[v * 3 + 2];
+        if (pt.uv) { uv[(vo + v) * 2] = pt.uv[v * 2]; uv[(vo + v) * 2 + 1] = pt.uv[v * 2 + 1]; }
+      }
+      for (let i = 0; i < pt.ni; i++) idx[ib++] = pt.idx[i] + vo;
     }
-    for (let i = 0; i < mi.ni; i++) idx[k * mi.ni + i] = mi.idx[i] + vo;
+    vb += n * pt.nv;
+    groups.push({ mat: pi, i0, i1: ib });
+  });
+  return { pos, col, uv, idx, nv: NV, ni: n * mi.ni, name: "vegetation", groups, mats: mi.parts.map((pt) => pt.mat), images: mi.images };
+}
+const x3Ext = (im) => (/jpeg/.test(im.mime) ? "jpg" : /webp/.test(im.mime) ? "webp" : "png");
+// OBJ materials and texture files of the baked vegetation
+function x3VegMtl(L, prefix) {
+  const files = [], seen = new Set(), txt = [];
+  L.mats.forEach((mt, k) => {
+    let l = "newmtl " + prefix + k + "\n";
+    const im = mt.img >= 0 ? L.images[mt.img] : null;
+    if (im) {
+      const nm = L.name + "_tex" + mt.img + "." + x3Ext(im);
+      if (!seen.has(nm)) { seen.add(nm); files.push({ name: nm, bytes: im.bytes }); }
+      l += "Kd 1 1 1\nillum 1\nmap_Kd " + nm + "\n" + (mt.alphaMode !== "OPAQUE" ? "map_d " + nm + "\n" : "");
+    } else l += "Kd " + mt.kd.map((v) => v.toFixed(3)).join(" ") + "\nillum 1\n";
+    txt.push(l);
+  });
+  return { mtl: txt.join("\n"), files };
+}
+function buildObjVegLayer(L, o, name) {
+  const parts = ["# Swiss 3D Viewer export (demo): " + name + "\nmtllib " + name + ".mtl\n"];
+  let buf = [];
+  const flush = () => { parts.push(buf.join("")); buf = []; };
+  for (let i = 0; i < L.nv; i++) {
+    const e = L.pos[i * 3] + (o.abs ? o.cE : 0), n = L.pos[i * 3 + 1] + (o.abs ? o.cN : 0), h = L.pos[i * 3 + 2];
+    buf.push(o.yUp ? "v " + e.toFixed(3) + " " + h.toFixed(3) + " " + (-n).toFixed(3) + "\n" : "v " + e.toFixed(3) + " " + n.toFixed(3) + " " + h.toFixed(3) + "\n");
+    if (buf.length > 5000) flush();
   }
-  return { pos, col, idx, nv: n * mi.nv, ni: n * mi.ni, name: "vegetation" };
+  for (let i = 0; i < L.nv; i++) { buf.push("vt " + L.uv[i * 2].toFixed(5) + " " + (1 - L.uv[i * 2 + 1]).toFixed(5) + "\n"); if (buf.length > 5000) flush(); }
+  flush();
+  L.groups.forEach((g) => {
+    parts.push("usemtl veg_" + g.mat + "\n");
+    for (let t = g.i0; t < g.i1; t += 3) {
+      const a = L.idx[t] + 1, b = L.idx[t + 1] + 1, c = L.idx[t + 2] + 1;
+      buf.push("f " + a + "/" + a + " " + b + "/" + b + " " + c + "/" + c + "\n");
+      if (buf.length > 3000) flush();
+    }
+    flush();
+  });
+  const mt = x3VegMtl(L, "veg_");
+  return { obj: new Blob(parts, { type: "text/plain" }), mtl: mt.mtl, files: mt.files };
 }
 async function x3Layer(url, label, ctx, say) {
   const tiles = await x3CollectTiles(url, ctx.a, ctx.corr, (t) => say(label + ": " + t));
@@ -2507,6 +2572,7 @@ function buildObj(m, o) {
 }
 // OBJ of a layer (buildings, bridges): one material per (rounded) colour
 function buildObjLayer(L, o, name) {
+  if (L.groups) return buildObjVegLayer(L, o, name);
   const parts = [], keys = new Uint16Array(L.ni / 3), used = new Set();
   let buf = [];
   const flush = () => { parts.push(buf.join("")); buf = []; };
@@ -2547,6 +2613,13 @@ function buildObjSingle(m, layers, o) {
     for (let i = 0; i < L.nv; i++) { buf.push(vline(L.pos[i * 3] + (o.abs ? o.cE : 0), L.pos[i * 3 + 1] + (o.abs ? o.cN : 0), L.pos[i * 3 + 2])); if (buf.length > 5000) flush(); }
   });
   if (m) for (let i = 0; i < nvT; i++) { buf.push("vt " + m.U[i].toFixed(6) + " " + m.V[i].toFixed(6) + "\n"); if (buf.length > 5000) flush(); }
+  let vtc = nvT;
+  layers.forEach((L) => {                                          // texture coordinates of the trees
+    if (!L.groups) return;
+    L.vtBase = vtc;
+    for (let i = 0; i < L.nv; i++) { buf.push("vt " + L.uv[i * 2].toFixed(5) + " " + (1 - L.uv[i * 2 + 1]).toFixed(5) + "\n"); if (buf.length > 5000) flush(); }
+    vtc += L.nv;
+  });
   flush();
   if (m) {
     parts.push("g terrain\nusemtl terrain\n");
@@ -2558,7 +2631,23 @@ function buildObjSingle(m, layers, o) {
     flush();
   }
   let vo = nvT;
+  const vegFiles = [], vegMtl = [];
   layers.forEach((L) => {
+    if (L.groups) {                                                  // trees: textured groups
+      parts.push("g " + L.name + "\n");
+      L.groups.forEach((g) => {
+        parts.push("usemtl veg_" + g.mat + "\n");
+        for (let t = g.i0; t < g.i1; t += 3) {
+          const a = vo + L.idx[t] + 1, b = vo + L.idx[t + 1] + 1, c = vo + L.idx[t + 2] + 1, ta = L.vtBase + L.idx[t] + 1, tb = L.vtBase + L.idx[t + 1] + 1, tc = L.vtBase + L.idx[t + 2] + 1;
+          buf.push("f " + a + "/" + ta + " " + b + "/" + tb + " " + c + "/" + tc + "\n");
+          if (buf.length > 3000) flush();
+        }
+        flush();
+      });
+      const mt = x3VegMtl(L, "veg_"); vegMtl.push(mt.mtl); mt.files.forEach((f) => vegFiles.push(f));
+      vo += L.nv;
+      return;
+    }
     const keys = new Uint16Array(L.ni / 3), set = new Set();
     for (let t = 0; t < keys.length; t++) {
       let r = 0, g = 0, b = 0;
@@ -2581,7 +2670,7 @@ function buildObjSingle(m, layers, o) {
   const mtl = [];
   if (m) mtl.push("newmtl terrain\nKa 1 1 1\nKd 1 1 1\nillum 1\nmap_Kd model.jpg\n");
   used.forEach((k) => mtl.push("newmtl m_" + k + "\nKd " + (((k >> 10) & 31) / 31).toFixed(3) + " " + (((k >> 5) & 31) / 31).toFixed(3) + " " + ((k & 31) / 31).toFixed(3) + "\nillum 1\n"));
-  return { obj: new Blob(parts, { type: "text/plain" }), mtl: mtl.join("\n") };
+  return { obj: new Blob(parts, { type: "text/plain" }), mtl: mtl.concat(vegMtl).join("\n"), files: vegFiles };
 }
 // DXF (AutoCAD exchange format, ASCII): 3DFACE per triangle, one CAD layer per content, Z up, geometry only
 function buildDxf(m, layers, o) {
@@ -2614,7 +2703,7 @@ function buildDxf(m, layers, o) {
   return new Blob(parts, { type: "application/dxf" });
 }
 // glTF: the terrain (with its image) and any number of coloured layers in one file
-async function buildGlb(m, o, jpegBlob, layers, veg) {
+async function buildGlb(m, o, jpegBlob, layers, veg, vegFull) {
   const chunks = [], views = [], accessors = [], nodes = [], meshes = [], materials = [];
   let len = 0;
   const addView = (u8, target) => {
@@ -2634,7 +2723,7 @@ async function buildGlb(m, o, jpegBlob, layers, veg) {
     return { min: mn, max: mx };
   };
   const extUsed = [], root = o.abs ? [o.cE, 0, -o.cN] : [0, 0, 0];
-  let images, textures, samplers;
+  const images = [], textures = [], samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }, { magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }];
   if (m) {
     const nv = m.nx * m.ny, ni = (m.nx - 1) * (m.ny - 1) * 6;
     const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(ni);
@@ -2653,8 +2742,7 @@ async function buildGlb(m, o, jpegBlob, layers, veg) {
     }
     const aI = addAcc(idx, 5125, "SCALAR", 34963), aP = addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), aN = addAcc(nor, 5126, "VEC3", 34962), aU = addAcc(uv, 5126, "VEC2", 34962);
     const iv = addView(new Uint8Array(await jpegBlob.arrayBuffer()));
-    images = [{ bufferView: iv, mimeType: "image/jpeg" }]; textures = [{ source: 0, sampler: 0 }];
-    samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }];
+    images.push({ bufferView: iv, mimeType: "image/jpeg" }); textures.push({ source: 0, sampler: 0 });
     materials.push({ pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true, extensions: { KHR_materials_unlit: {} } });
     meshes.push({ primitives: [{ attributes: { POSITION: aP, NORMAL: aN, TEXCOORD_0: aU }, indices: aI, material: materials.length - 1, mode: 4 }] });
     nodes.push({ name: "terrain", mesh: meshes.length - 1, translation: root });
@@ -2668,25 +2756,47 @@ async function buildGlb(m, o, jpegBlob, layers, veg) {
     meshes.push({ name: L.name, primitives: [{ attributes: { POSITION: aP, COLOR_0: aC }, indices: aI, material: materials.length - 1, mode: 4 }] });
     nodes.push({ name: L.name, mesh: meshes.length - 1, translation: root });
   });
+  const texOf = new Map();                          // tree images -> glTF textures
+  const vegMaterial = (mt, imgs) => {
+    const im = mt.img >= 0 ? imgs[mt.img] : null, pbr = { baseColorFactor: [1, 1, 1, mt.alpha], metallicFactor: 0, roughnessFactor: 1 };
+    if (im) {
+      if (!texOf.has(im)) { images.push({ bufferView: addView(im.bytes), mimeType: im.mime }); textures.push({ source: images.length - 1, sampler: 1 }); texOf.set(im, textures.length - 1); }
+      pbr.baseColorTexture = { index: texOf.get(im) };
+    }
+    const mat = { pbrMetallicRoughness: pbr, doubleSided: true };
+    if (mt.alphaMode && mt.alphaMode !== "OPAQUE") { mat.alphaMode = mt.alphaMode; if (mt.alphaMode === "MASK") mat.alphaCutoff = mt.alphaCutoff; }
+    materials.push(mat);
+    return materials.length - 1;
+  };
+  const yUpPos = (p, n) => { const r = new Float32Array(n * 3); for (let i = 0; i < n; i++) { r[i * 3] = p[i * 3]; r[i * 3 + 1] = p[i * 3 + 2]; r[i * 3 + 2] = -p[i * 3 + 1]; } return r; };
   if (veg) {                                       // one tree model, repeated with EXT_mesh_gpu_instancing
-    const mi = veg.model, n = veg.inst.length / 4, pos = new Float32Array(mi.nv * 3);
-    for (let i = 0; i < mi.nv; i++) { pos[i * 3] = mi.pos[i * 3]; pos[i * 3 + 1] = mi.pos[i * 3 + 2]; pos[i * 3 + 2] = -mi.pos[i * 3 + 1]; }
+    const mi = veg.model, n = veg.inst.length / 4;
+    const prims = mi.parts.map((pt) => {
+      const pos = yUpPos(pt.pos, pt.nv), at = { POSITION: addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), COLOR_0: addAcc(pt.col, 5126, "VEC3", 34962) };
+      if (pt.uv) at.TEXCOORD_0 = addAcc(pt.uv, 5126, "VEC2", 34962);
+      return { attributes: at, indices: addAcc(pt.idx, 5125, "SCALAR", 34963), material: vegMaterial(pt.mat, mi.images), mode: 4 };
+    });
     const tr = new Float32Array(n * 3), sc = new Float32Array(n * 3);
     for (let k = 0; k < n; k++) {
       tr[k * 3] = veg.inst[k * 4] - o.cE; tr[k * 3 + 1] = veg.inst[k * 4 + 2]; tr[k * 3 + 2] = -(veg.inst[k * 4 + 1] - o.cN);
       sc[k * 3] = sc[k * 3 + 1] = sc[k * 3 + 2] = veg.inst[k * 4 + 3];
     }
-    const aI = addAcc(mi.idx, 5125, "SCALAR", 34963), aP = addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), aC = addAcc(mi.col, 5126, "VEC3", 34962);
     const aT = addAcc(tr, 5126, "VEC3"), aS = addAcc(sc, 5126, "VEC3");
-    materials.push({ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true });
-    meshes.push({ name: "tree", primitives: [{ attributes: { POSITION: aP, COLOR_0: aC }, indices: aI, material: materials.length - 1, mode: 4 }] });
+    meshes.push({ name: "tree", primitives: prims });
     nodes.push({ name: "vegetation", mesh: meshes.length - 1, translation: root, extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: aT, SCALE: aS } } } });
     extUsed.push("EXT_mesh_gpu_instancing");
+  }
+  if (vegFull) {                                   // every tree written out in full: works in every viewer
+    const L = vegFull, pos = yUpPos(L.pos, L.nv);
+    const at = { POSITION: addAcc(pos, 5126, "VEC3", 34962, bounds(pos)), COLOR_0: addAcc(L.col, 5126, "VEC3", 34962), TEXCOORD_0: addAcc(L.uv, 5126, "VEC2", 34962) };
+    const prims = L.groups.map((g) => ({ attributes: at, indices: addAcc(L.idx.subarray(g.i0, g.i1), 5125, "SCALAR", 34963), material: vegMaterial(L.mats[g.mat], L.images), mode: 4 }));
+    meshes.push({ name: "vegetation", primitives: prims });
+    nodes.push({ name: "vegetation", mesh: meshes.length - 1, translation: root });
   }
   const json = {
     asset: { version: "2.0", generator: "Swiss 3D Viewer (demo)" },
     scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, materials, accessors, bufferViews: views, buffers: [{ byteLength: len }],
-    ...(extUsed.length ? { extensionsUsed: extUsed } : {}), ...(images ? { images, textures, samplers } : {})
+    ...(extUsed.length ? { extensionsUsed: extUsed } : {}), ...(images.length ? { images, textures, samplers } : {})
   };
   let jb = new TextEncoder().encode(JSON.stringify(json));
   const jp = Math.ceil(jb.length / 4) * 4;
@@ -2752,15 +2862,16 @@ async function exportTerrain3D() {
       if (!r || !r.inst.length) notes.push("Vegetation: no trees inside the area");
       else { veg = r; notes.push("Vegetation: " + (r.inst.length / 4).toLocaleString() + " trees, tree model of " + Math.round(r.model.ni / 3) + " triangles"); }
     }
-    let objLayers = layers;
-    if (veg && (x3Obj.checked || x3ObjOne.checked || x3Dxf.checked)) {
+    let objLayers = layers, vegBaked = null;
+    if (veg && (x3Obj.checked || x3ObjOne.checked || x3Dxf.checked || (x3Glb.checked && x3VegFull.checked))) {
       say("Building the tree meshes…");
-      try { objLayers = layers.concat([x3BakeVeg(veg, ctx)]); }
-      catch (e) { notes.push("Vegetation not written to OBJ/DXF: " + (e.message || e)); }
+      try { vegBaked = x3BakeVeg(veg, ctx); if (x3Obj.checked || x3ObjOne.checked || x3Dxf.checked) objLayers = layers.concat([vegBaked]); }
+      catch (e) { notes.push("Vegetation not written in full: " + (e.message || e)); }
     }
+    const glbFull = x3VegFull.checked && vegBaked ? vegBaked : null, glbInst = veg && !glbFull ? veg : null;
     const o = { abs: x3Coord.value === "abs", yUp: x3Up.value === "y", cE, cN };
     const zip = new JSZip();
-    if (x3Glb.checked) { say("Writing glTF…"); zip.file("model.glb", await buildGlb(m, o, tex && tex.blob, layers, veg)); }
+    if (x3Glb.checked) { say("Writing glTF…"); zip.file("model.glb", await buildGlb(m, o, tex && tex.blob, layers, glbInst, glbFull)); }
     if (x3Obj.checked) {
       say("Writing OBJ…");
       if (m) {
@@ -2768,12 +2879,12 @@ async function exportTerrain3D() {
         zip.file("terrain.mtl", "newmtl terrain\nKa 1 1 1\nKd 1 1 1\nillum 1\nmap_Kd terrain.jpg\n");
         zip.file("terrain.jpg", tex.blob);
       }
-      objLayers.forEach((L) => { const r = buildObjLayer(L, o, L.name); zip.file(L.name + ".obj", r.obj); zip.file(L.name + ".mtl", r.mtl); });
+      objLayers.forEach((L) => { const r = buildObjLayer(L, o, L.name); zip.file(L.name + ".obj", r.obj); zip.file(L.name + ".mtl", r.mtl); (r.files || []).forEach((f) => zip.file(f.name, f.bytes)); });
     }
     if (x3ObjOne.checked) {
       say("Writing single OBJ…");
       const r = buildObjSingle(m, objLayers, o);
-      zip.file("model.obj", r.obj); zip.file("model.mtl", r.mtl);
+      zip.file("model.obj", r.obj); zip.file("model.mtl", r.mtl); (r.files || []).forEach((f) => zip.file(f.name, f.bytes));
       if (m) zip.file("model.jpg", tex.blob);
     }
     if (x3Dxf.checked) { say("Writing DXF…"); zip.file("model.dxf", buildDxf(m, objLayers, o)); }
@@ -2784,7 +2895,7 @@ async function exportTerrain3D() {
       "",
       "Area (CH1903+ / LV95, EPSG:2056): E " + f1(a.e0) + " to " + f1(a.e1) + ", N " + f1(a.n0) + " to " + f1(a.n1) + " (" + Math.round(w) + " x " + Math.round(h) + " m)",
       "Content: " + [m ? "terrain mesh, grid spacing " + s + " m, with " + (which === "map" ? "map image (swissTLM3D)" : which === "hill" ? "hillshade image (swissALTI3D)" : "aerial image (swissimage)") + " (" + tex.W + " x " + tex.H + " px)" : null].concat(notes).filter(Boolean).join("; "),
-      (veg ? "Vegetation: in model.glb the trees are ONE tree model (node \"vegetation\", mesh \"tree\") repeated with the EXT_mesh_gpu_instancing extension; replace that mesh to change the tree model. Trees stand upright at their position with their scale; their turning about the vertical axis is not kept. In OBJ and DXF every tree is written out in full (layer vegetation).\r\n" : "") + "Buildings and bridges are exported as coloured surfaces (no textures). Whole buildings are kept when their centre lies inside the area.",
+      (veg ? "Vegetation: in model.glb the trees are ONE tree model (node \"vegetation\", mesh \"tree\") repeated with the EXT_mesh_gpu_instancing extension; replace that mesh to change the tree model. Trees stand upright at their position with their scale; their turning about the vertical axis is not kept. With the option 'write every tree in full', model.glb contains every tree as ordinary geometry instead. In OBJ and DXF every tree is written out in full (layer vegetation); OBJ keeps the tree texture, DXF has no textures.\r\n" : "") + "Buildings and bridges are exported as coloured surfaces (no textures). Whole buildings are kept when their centre lies inside the area.",
       "Coordinates: " + (o.abs ? "absolute LV95" : "local origin at the area centre, E " + f1(cE) + ", N " + f1(cN) + " (heights are not shifted)"),
       "Horizontal position: swisstopo approximate formulas (about 1 m)" + (corr.refined ? ", corrected at the area centre with swisstopo REFRAME (dE " + corr.dE.toFixed(2) + " m, dN " + corr.dN.toFixed(2) + " m)" : " (REFRAME was not reachable: accuracy about 1 m)"),
       "Heights: " + (corr.heightsLn02 ? "LN02, converted from ellipsoidal heights with the geoid offset at the area centre (" + corr.dH.toFixed(2) + " m)" : "ellipsoidal (WGS84), as in the viewer: the conversion to LN02 was not available"),
