@@ -2410,20 +2410,32 @@ async function x3VegLayer(url, ctx, say) {
   const tiles = await x3CollectTiles(url, ctx.a, ctx.corr, (t) => say("Vegetation: " + t));
   if (!tiles.length) return null;
   await x3Draco();
-  const cache = { p: null }, inst = [];
+  const cache = { p: null }, inst = [], other = {};
   let done = 0;
   for (let b = 0; b < tiles.length; b += 6) {
     await Promise.all(tiles.slice(b, b + 6).map(async (t) => {
-      const buf = await x3Fetch(t.url), magic = x3Text(buf, 0, 4);
-      if (magic !== "i3dm") throw new Error("vegetation tiles are not instanced (found " + magic + ")");
-      const r = await x3ParseI3dm(buf, t.M, ctx, cache, t.url);
-      for (let i = 0; i < r.length; i++) inst.push(r[i]);
+      // a tile is either instanced (i3dm) or a composite (cmpt) that holds several tiles, e.g. instanced ones
+      const handle = async (b) => {
+        const magic = x3Text(b, 0, 4);
+        if (magic === "cmpt") {
+          const d = new DataView(b), cnt = d.getUint32(12, true);
+          let off = 16;
+          for (let k = 0; k < cnt; k++) { const len = d.getUint32(off + 8, true); await handle(b.slice(off, off + len)); off += len; }
+        } else if (magic === "i3dm") {
+          const r = await x3ParseI3dm(b, t.M, ctx, cache, t.url);
+          for (let i = 0; i < r.length; i++) inst.push(r[i]);
+        } else other[magic] = (other[magic] || 0) + 1;
+      };
+      await handle(await x3Fetch(t.url));
       done++;
     }));
     say("Vegetation: reading tiles… " + done + " / " + tiles.length);
     if (inst.length / 4 > 1.5e6) throw new Error("Vegetation: too many trees: draw a smaller area");
   }
-  if (!cache.p) return null;
+  if (!cache.p) {
+    if (Object.keys(other).length) throw new Error("vegetation tiles of an unsupported kind: " + Object.keys(other).join(", "));
+    return null;
+  }
   return { model: await cache.p, inst: Float64Array.from(inst), tiles: tiles.length };
 }
 // every tree written out in full (for OBJ and DXF)
