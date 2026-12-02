@@ -101,14 +101,29 @@
   .tool-pop button { margin-top: 6px; }
   .info-panel.behind { display: none !important; }
   #measureResult { white-space: pre-line; }
-  #profilePanel { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); z-index: 14; width: min(680px, calc(100vw - 100px)); }
+  /* the profile is docked along the bottom; the 3D view shrinks above it (--profH is set from the script) */
+  #cesiumContainer { bottom: var(--profH, 0px); }
+  .panel { max-height: calc(100% - 100px - var(--profH, 0px)); }
+  .info-panel { max-height: calc(100% - 190px - var(--profH, 0px)); }
+  #nav, #status, #testBadge { margin-bottom: var(--profH, 0px); }
+  #profilePanel { position: absolute; left: 0; right: 0; bottom: 0; height: 270px; z-index: 20; box-sizing: border-box; display: flex; flex-direction: column;
+                  background: var(--bg); border-top: 3px solid var(--accent); box-shadow: var(--shadow); }
   #profilePanel[hidden] { display: none; }
-  #profilePanel h1 { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; }
-  #profilePanel h1 button { padding: 0 8px; line-height: 1.4; }
-  #profStats { padding: 0 12px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; }
-  #profCanvas { display: block; width: 100%; height: 170px; touch-action: none; }
+  #profilePanel.collapsed { height: auto; }
+  #profilePanel.collapsed #profBody { display: none; }
+  #profHead { display: flex; align-items: center; gap: 12px; padding: 4px 12px; font-weight: 600; font-size: 14px; }
+  #profSrc { flex: 1; font-weight: 400; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .profBtns { display: flex; gap: 6px; }
+  .profBtns button { padding: 0 9px; line-height: 1.5; }
+  #profBody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #profPlot { flex: 1; min-height: 60px; position: relative; }
+  #profCanvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #profStats { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 4px 12px; font-size: 12px; }
+  #profStats span { border: 1px solid var(--line); border-radius: 3px; padding: 2px 8px; }
+  #profStats b { font-weight: 600; }
   #profNote { margin: 0; padding: 0 12px 6px; }
   #profNote:empty { display: none; }
+  @media (max-width: 600px) { #profilePanel { height: 230px; } #profSrc { display: none; } }
 
   .layer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .layer-row label { flex: 1; }
@@ -253,11 +268,21 @@
   </section>
 </div>
 <div id="testBadge">TEST VERSION</div>
-<div class="panel" id="profilePanel" hidden>
-  <h1><span id="profTitle">Height profile</span><button id="btnProfClose" aria-label="Close" title="Close">×</button></h1>
-  <div id="profStats"></div>
-  <canvas id="profCanvas"></canvas>
-  <p class="hint" id="profNote"></p>
+<div id="profilePanel" hidden>
+  <div id="profHead">
+    <span id="profTitle">Profile</span>
+    <span id="profSrc"></span>
+    <span class="profBtns">
+      <button id="btnProfCsv" title="Download the profile as CSV">CSV</button>
+      <button id="btnProfCollapse" aria-label="Minimise" title="Minimise">&#9662;</button>
+      <button id="btnProfClose" aria-label="Close" title="Close">×</button>
+    </span>
+  </div>
+  <div id="profBody">
+    <div id="profPlot"><canvas id="profCanvas"></canvas></div>
+    <div id="profStats"></div>
+    <p class="hint" id="profNote"></p>
+  </div>
 </div>
 <div id="tools" role="toolbar" aria-label="Tools">
   <div class="tool">
@@ -1708,7 +1733,7 @@ handler.setInputAction(() => {
 }, Cesium.ScreenSpaceEventType.RIGHT_CLICK);
 
 // ---------- Height profile along the measured path ----------
-const profPanel = $("profilePanel"), profCanvas = $("profCanvas"), profStats = $("profStats"), profNote = $("profNote"), btnProfile = $("btnProfile");
+const profSrc = $("profSrc"), profPanel = $("profilePanel"), profCanvas = $("profCanvas"), profStats = $("profStats"), profNote = $("profNote"), btnProfile = $("btnProfile");
 let prof = null, profMarker = null, profHover = -1, profToken = 0;
 const PROFILE_URL = "https://api3.geo.admin.ch/rest/services/profile.json";
 function profileLv95(list) {                      // measured points -> LV95 coordinates
@@ -1744,29 +1769,33 @@ function profileStats(P) {
     if (P[i].h < mn) mn = P[i].h; if (P[i].h > mx) mx = P[i].h;
     if (i) { const dh = P[i].h - P[i - 1].h; if (dh > 0) up += dh; else down -= dh; }
   }
-  return { up, down, mn, mx, len: P[P.length - 1].d };
+  let len3 = 0;
+  for (let i = 1; i < P.length; i++) len3 += Math.hypot(P[i].d - P[i - 1].d, P[i].h - P[i - 1].h);
+  const hv = P[P.length - 1].d / 4000, vv = up / 300 + down / 500;           // hiking time: 4 km/h, +300 m/h, -500 m/h (DIN 33466)
+  return { up, down, mn, mx, len: P[P.length - 1].d, len3, time: Math.max(hv, vv) + Math.min(hv, vv) / 2 };
 }
 async function showProfile() {
   if (points.length < 2) return;
   const my = ++profToken;
-  profPanel.hidden = false; profNote.textContent = ""; profStats.textContent = "Loading the profile…"; prof = null; drawProfile();
+  profPanel.hidden = false; profNote.textContent = ""; profSrc.textContent = ""; profStats.textContent = "Loading the profile…"; prof = null; setProfH();
   const en = profileLv95(points);
   let len = 0; for (let i = 1; i < en.length; i++) len += Math.hypot(en[i][0] - en[i - 1][0], en[i][1] - en[i - 1][1]);
   const n = Math.max(50, Math.min(600, Math.round(len / 2)));
-  let P, src;
-  try { P = await profileFromService(en, n); src = "swisstopo elevation profile (swissALTI3D), heights in metres above sea level (LN02)"; }
+  let P, src, srcShort;
+  try { P = await profileFromService(en, n); src = "swisstopo elevation profile (swissALTI3D), heights in metres above sea level (LN02)"; srcShort = "swissALTI3D"; }
   catch (e) {
     console.error(e);
-    try { P = await profileFromTerrain(en, n); src = "profile service not reachable: heights taken from the viewer terrain (ellipsoidal heights, a few metres above sea-level heights)"; }
+    try { P = await profileFromTerrain(en, n); src = "profile service not reachable: heights taken from the viewer terrain (ellipsoidal heights, a few metres above sea-level heights)"; srcShort = "viewer terrain (ellipsoidal)"; }
     catch (e2) { if (my === profToken) profStats.textContent = "Profile failed: " + (e2.message || e2); return; }
   }
   if (my !== profToken) return;
   prof = { P, st: profileStats(P) };
   const st = prof.st, f = (v) => Math.round(v).toLocaleString("en").replace(/,/g, "’");
-  profStats.innerHTML = "<span>Length " + fmt(st.len) + "</span><span>Min " + f(st.mn) + " m</span><span>Max " + f(st.mx) + " m</span><span>Ascent +" + f(st.up) + " m</span><span>Descent −" + f(st.down) + " m</span>";
-  profNote.textContent = src + ". Move the mouse over the chart to see the point in the 3D view.";
-  profHover = -1; drawProfile(); scene.requestRender();
-}
+  const hh = Math.floor(st.time), mm = Math.round((st.time - hh) * 60), tt = mm === 60 ? (hh + 1) + " h 00 min" : hh + " h " + String(mm).padStart(2, "0") + " min";
+  profStats.innerHTML = "<span>Highest <b>" + f(st.mx) + " m</b></span><span>Lowest <b>" + f(st.mn) + " m</b></span><span>Ascent <b>+" + f(st.up) + " m</b></span><span>Descent <b>\u2212" + f(st.down) + " m</b></span><span>Length <b>" + fmt(st.len) + "</b></span><span>Slope length <b>" + fmt(st.len3) + "</b></span><span>Hiking time (approx.) <b>" + tt + "</b></span>";
+  profSrc.textContent = srcShort;
+  profNote.textContent = src + ". Move the mouse over the chart to see the point in the 3D view. Ascent and descent are summed along the profile; hiking time is a rough estimate.";
+  profHover = -1; setProfH(); }
 function niceStep(range, n) {
   const raw = range / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
   return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
@@ -1778,16 +1807,18 @@ function drawProfile() {
   const g = profCanvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   if (!prof) return;
   const css = getComputedStyle(document.documentElement), fg = css.getPropertyValue("--fg").trim(), muted = css.getPropertyValue("--muted").trim(), line = css.getPropertyValue("--line").trim(), acc = css.getPropertyValue("--accent").trim();
-  const P = prof.P, st = prof.st, L = 46, R = 12, T = 8, B = 22, w = W - L - R, h = H - T - B;
+  const P = prof.P, st = prof.st, L = 52, R = 14, T = 8, B = 36, w = W - L - R, h = H - T - B;
   const pad = Math.max(2, (st.mx - st.mn) * 0.08), y0 = st.mn - pad, y1 = st.mx + pad, dmax = st.len || 1;
   const X = (d) => L + d / dmax * w, Y = (v) => T + (1 - (v - y0) / (y1 - y0)) * h;
   g.font = "11px sans-serif"; g.fillStyle = muted; g.strokeStyle = line; g.lineWidth = 1;
   const ys = niceStep(y1 - y0, 4);
   g.textAlign = "right"; g.textBaseline = "middle";
-  for (let v = Math.ceil(y0 / ys) * ys; v <= y1; v += ys) { const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + w, y); g.stroke(); g.fillText(Math.round(v) + " m", L - 4, y); }
+  for (let v = Math.ceil(y0 / ys) * ys; v <= y1; v += ys) { const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + w, y); g.stroke(); g.fillText(Math.round(v).toLocaleString("en").replace(/,/g, "\u2019"), L - 4, y); }
   const xs = niceStep(dmax, Math.max(2, Math.floor(w / 90)));
   g.textAlign = "center"; g.textBaseline = "top";
   for (let d = 0; d <= dmax + 1e-6; d += xs) { const x = Math.round(X(d)) + .5; g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + h); g.stroke(); g.fillText(dmax >= 1000 ? (d / 1000).toFixed(xs >= 1000 ? 0 : 1) + " km" : Math.round(d) + " m", x, T + h + 4); }
+  g.fillStyle = muted; g.textAlign = "center"; g.textBaseline = "bottom"; g.fillText("Distance", L + w / 2, H - 2);
+  g.save(); g.translate(11, T + h / 2); g.rotate(-Math.PI / 2); g.textBaseline = "middle"; g.fillText("Elevation [m]", 0, 0); g.restore();
   g.beginPath(); g.moveTo(X(P[0].d), T + h);
   P.forEach((q) => g.lineTo(X(q.d), Y(q.h)));
   g.lineTo(X(P[P.length - 1].d), T + h); g.closePath();
@@ -1818,23 +1849,38 @@ function profMarkerAt(i) {
 }
 function profMove(ev) {
   if (!prof) return;
-  const r = profCanvas.getBoundingClientRect(), L = 46, R = 12, w = r.width - L - R;
+  const r = profCanvas.getBoundingClientRect(), L = 52, R = 14, w = r.width - L - R;
   const d = (ev.clientX - r.left - L) / w * (prof.st.len || 1);
   let lo = 0, hi = prof.P.length - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (prof.P[mid].d < d) lo = mid; else hi = mid; }
   const i = d <= 0 ? 0 : d >= prof.st.len ? prof.P.length - 1 : (d - prof.P[lo].d < prof.P[hi].d - d ? lo : hi);
   if (i !== profHover) { profHover = i; drawProfile(); profMarkerAt(i); }
 }
+function setProfH() {                              // make room for the docked window, then redraw
+  document.documentElement.style.setProperty("--profH", (profPanel.hidden ? 0 : profPanel.offsetHeight) + "px");
+  requestAnimationFrame(() => { drawProfile(); scene.requestRender(); });
+}
 function closeProfile() {
-  profToken++; profPanel.hidden = true; prof = null; profHover = -1;
+  profToken++; profPanel.hidden = true; prof = null; profHover = -1; setProfH();
   if (profMarker) { profMarker.show = false; scene.requestRender(); }
 }
 profCanvas.addEventListener("pointermove", profMove);
 profCanvas.addEventListener("pointerdown", profMove);
 profCanvas.addEventListener("pointerleave", () => { profHover = -1; drawProfile(); profMarkerAt(-1); });
 $("btnProfClose").addEventListener("click", closeProfile);
+$("btnProfCollapse").addEventListener("click", () => {
+  const c = profPanel.classList.toggle("collapsed");
+  $("btnProfCollapse").innerHTML = c ? "&#9652;" : "&#9662;"; $("btnProfCollapse").title = c ? "Show the profile" : "Minimise";
+  setProfH();
+});
+$("btnProfCsv").addEventListener("click", () => {
+  if (!prof) return;
+  const rows = ["distance_m;easting_lv95;northing_lv95;elevation_m"].concat(prof.P.map((q) => [q.d.toFixed(1), q.E.toFixed(1), q.N.toFixed(1), q.h.toFixed(2)].join(";")));
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.join("\r\n")], { type: "text/csv" })); a.download = "profile.csv";
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
 btnProfile.addEventListener("click", showProfile);
-window.addEventListener("resize", () => { if (!profPanel.hidden) drawProfile(); });
+window.addEventListener("resize", () => { if (!profPanel.hidden) setProfH(); });
 
 // ---------- Export 3D data: terrain with aerial imagery as glTF and OBJ ----------
 const X3 = {
