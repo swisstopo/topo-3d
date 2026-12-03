@@ -362,7 +362,7 @@ const CONFIG = {
   // Rough extent of Switzerland (west, south, east, north in degrees)
   rectangle: [5.013926957923385, 45.35600133779394, 11.477436312994008, 48.27502358353741],
   // Start view (and the home button): the old town of Bern, camera south of it looking north
-  start: { lon: 7.4474, lat: 46.9410, height: 1150, heading: 0, pitch: -30 }
+  start: { lon: 7.4521, lat: 46.9378, height: 1150, heading: 0, pitch: -30 }
 };
 
 const statusEl = document.getElementById("status");
@@ -1340,8 +1340,8 @@ function layerTitle(ts) {
   if (ts === tilesets.names) return "Place name (tile)";
   return "Object";
 }
-// Only these objects can be selected: weather stations, name labels, and features of the building/vegetation/bridge layers.
-const isSelectable = (p) => !!p && ((p.id && (p.id.wx || p.id.nameRows)) || (p instanceof Cesium.Cesium3DTileFeature && p.tileset !== tilesets.names && p.tileset !== tilesets.bridges));
+// Only these objects can be selected: weather stations, name labels, and buildings (bridges and vegetation are not selectable).
+const isSelectable = (p) => !!p && ((p.id && (p.id.wx || p.id.nameRows)) || (p instanceof Cesium.Cesium3DTileFeature && p.tileset === tilesets.buildings));
 function pickObject(pos) {
   pickNote = "";
   const p = scene.pick(pos);
