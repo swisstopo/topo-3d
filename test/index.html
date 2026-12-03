@@ -237,7 +237,6 @@
   <h1><span id="infoTitle">Selected object</span><button id="btnCloseInfo" aria-label="Close">×</button></h1>
   <section id="info">
     <table id="infoTable"></table>
-    <button id="btnAllAttrs" hidden>Show all attributes</button>
   </section>
 </div>
 <div id="profilePanel" hidden>
@@ -363,7 +362,7 @@ const CONFIG = {
   // Rough extent of Switzerland (west, south, east, north in degrees)
   rectangle: [5.013926957923385, 45.35600133779394, 11.477436312994008, 48.27502358353741],
   // Start view (and the home button): the old town of Bern, camera south of it looking north
-  start: { lon: 7.4474, lat: 46.9432, height: 900, heading: 0, pitch: -30 }
+  start: { lon: 7.4474, lat: 46.9410, height: 1150, heading: 0, pitch: -30 }
 };
 
 const statusEl = document.getElementById("status");
@@ -1325,8 +1324,7 @@ viewer.camera.setView({
 const infoPanel = document.getElementById("infoPanel");
 const infoTitle = document.getElementById("infoTitle");
 const infoTable = document.getElementById("infoTable");
-const btnAll = document.getElementById("btnAllAttrs");
-let highlighted = null, current = null, showAll = false;
+let highlighted = null, current = null;
 const highlightColor = Cesium.Color.fromCssColorString("#ffd400");   // selected
 const hoverColor = Cesium.Color.fromCssColorString("#4da3ff");       // under the mouse
 const previousColor = new Cesium.Color(), hoverOrig = new Cesium.Color();
@@ -1343,7 +1341,7 @@ function layerTitle(ts) {
   return "Object";
 }
 // Only these objects can be selected: weather stations, name labels, and features of the building/vegetation/bridge layers.
-const isSelectable = (p) => !!p && ((p.id && (p.id.wx || p.id.nameRows)) || (p instanceof Cesium.Cesium3DTileFeature && p.tileset !== tilesets.names));
+const isSelectable = (p) => !!p && ((p.id && (p.id.wx || p.id.nameRows)) || (p instanceof Cesium.Cesium3DTileFeature && p.tileset !== tilesets.names && p.tileset !== tilesets.bridges));
 function pickObject(pos) {
   pickNote = "";
   const p = scene.pick(pos);
@@ -1438,41 +1436,35 @@ function renderInfo() {
   infoPanel.hidden = false;
   if (f.id && f.id.wx) {                                    // weather station: all its values
     infoTitle.textContent = "Weather station";
-    btnAll.hidden = true;
     addRow("Station", f.id.name);
     f.id.wx.rows.forEach(([k, v]) => addRow(k, v));
     return;
   }
   if (f.id && f.id.nameRows) {                              // place name label
     infoTitle.textContent = "Place name";
-    btnAll.hidden = true;
     f.id.nameRows.forEach(([k, v]) => addRow(k, v));
     return;
   }
   const ids = f.getPropertyIds();
   const isBuilding = f.tileset === tilesets.buildings;
-  btnAll.hidden = !isBuilding;
   infoTitle.textContent = layerTitle(f.tileset);
   if (isBuilding) {
     const get = (re) => { const id = ids.find((i) => re.test(i)); return id === undefined ? undefined : f.getProperty(id); };
     const egid = get(/^egid$/i);
-    if (!showAll) {                                           // a few key attributes only
-      const rows = [
-        ["EGID", egid],
-        ["Building height", metres(get(/^(gesamthoehe|gebaeudehoehe|building_?height|height)$/i))],
-        ["Max roof height", metres(get(/^(dach_max|dachmax|roof_?max\w*|max_?roof\w*)$/i))],
-        ["Type (Objektart)", get(/^objektart$/i)]
-      ].filter(([, v]) => v !== undefined && v !== null && v !== "");
-      if (rows.length) { rows.forEach(([k, v]) => addRow(k, v)); fillGwr(f, egid); btnAll.textContent = "Show all attributes"; return; }
-    }
-    fillGwr(f, egid);                                         // address and status first, then all attributes
+    [                                                         // only the attributes we decided to show
+      ["EGID", egid],
+      ["Building height", metres(get(/^(gesamthoehe|gebaeudehoehe|building_?height|height)$/i))],
+      ["Max roof height", metres(get(/^(dach_max|dachmax|roof_?max\w*|max_?roof\w*)$/i))],
+      ["Type (Objektart)", get(/^objektart$/i)]
+    ].filter(([, v]) => v !== undefined && v !== null && v !== "").forEach(([k, v]) => addRow(k, v));
+    fillGwr(f, egid);                                         // address and status from the register
+    return;
   }
-  ids.forEach((id) => addRow(id, f.getProperty(id)));        // everything (other layers, or the full list for buildings)
-  btnAll.textContent = "Show key attributes";
+  ids.forEach((id) => addRow(id, f.getProperty(id)));        // other layers (vegetation): all their attributes
 }
 function showFeature(feature) {
   clearHighlight();
-  current = null; showAll = false;
+  current = null;
   if (feature && feature.id && (feature.id.wx || feature.id.nameRows)) current = feature;
   else if (feature instanceof Cesium.Cesium3DTileFeature) {
     try {
@@ -1486,7 +1478,6 @@ function showFeature(feature) {
   try { renderInfo(); } catch (e) { console.error(e); infoPanel.hidden = true; }
   scene.requestRender();
 }
-btnAll.addEventListener("click", () => { showAll = !showAll; renderInfo(); });
 document.getElementById("btnCloseInfo").addEventListener("click", () => showFeature(undefined));
 
 // ---------- Distance measurement ----------
