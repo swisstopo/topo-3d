@@ -82,6 +82,21 @@
   .panel.collapsed > :not(h1) { display: none; }
   .panel.collapsed { width: auto; }
 
+  /* forecast player: docked along the bottom like the height profile */
+  #fcPanel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; box-sizing: border-box; background: var(--bg);
+             border-top: 3px solid var(--accent); box-shadow: var(--shadow); }
+  #fcPanel[hidden] { display: none; }
+  #fcPanel.collapsed #fcBody { display: none; }
+  #fcHead { display: flex; align-items: center; gap: 12px; padding: 4px 12px; font-weight: 600; font-size: 14px; }
+  #fcSub { flex: 1; font-weight: 400; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #fcBody { padding: 2px 12px 8px; }
+  #fcControls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #fcControls button { min-width: 40px; }
+  #fcTime { flex: 1; min-width: 160px; }
+  #fcLbl { font-size: 13px; font-weight: 600; margin: 6px 0 2px; }
+  #fcBody .hint { margin: 2px 0; }
+  @media (max-width: 600px) { #fcSub { display: none; } }
+
   /* tool column on the right */
   #tools { position: absolute; right: 12px; top: 112px; z-index: 15; display: flex; flex-direction: column; gap: 8px; }
   .tool { position: relative; }
@@ -194,39 +209,31 @@
     <summary>Layers</summary>
     <label><input type="checkbox" id="chkTerrain" checked> Terrain (swissALTI3D)</label>
     <label><input type="checkbox" id="chkBuildings" checked> Buildings (swissBUILDINGS3D)</label>
-    <label><input type="checkbox" id="chkBridges" checked> Bridges and cableways (swissTLM3D)</label>
+    <label><input type="checkbox" id="chkBridges"> Bridges and cableways (swissTLM3D)</label>
     <label><input type="checkbox" id="chkVegetation"> Vegetation</label>
     <label><input type="checkbox" id="chkNames" checked> Place names (swissNAMES3D)</label>
     <label><input type="checkbox" id="chkHiking"> Hiking trails, 2D (swissTLM3D)</label>
   </details>
 
   <details class="cat">
-    <summary>Weather (live)</summary>
-    <label><input type="checkbox" id="chkWx" checked> MeteoSwiss stations</label>
+    <summary>Weather and sky</summary>
+    <label><input type="checkbox" id="chkWx" checked> MeteoSwiss stations (live)</label>
     <p class="hint" id="wxInfo">Loading…</p>
-    <label>Effect
+    <label>Rain and snow
       <select id="fxSel">
-        <option value="auto">Auto (live data)</option>
+        <option value="auto">Auto (live data or forecast)</option>
         <option value="rain">Rain (manual)</option>
         <option value="snow">Snow (manual)</option>
         <option value="off">Off</option>
       </select>
     </label>
-    <label>Intensity (manual) <input type="range" id="fxInt" min="0.1" max="1" step="0.05" value="0.6"></label>
-    <p class="hint" id="fxStatus"></p>
-    <p class="hint">Source: MeteoSwiss</p>
-  </details>
-
-  <details class="cat">
-    <summary>Atmosphere, clouds and forecast</summary>
-    <label><input type="checkbox" id="chkAtmo"> Live atmosphere (haze, sky)</label>
-    <label><input type="checkbox" id="chkClouds"> Clouds (ICON forecast)</label>
-    <label><input type="checkbox" id="chkSun"> Real sun (follows the time above)</label>
-    <label><input type="checkbox" id="chkShadows"> Shadows (follow the sun, heavier)</label>
-    <label>Time <input type="range" id="fcTime" min="0" max="48" step="1" value="0"></label>
-    <p class="hint" id="fcLbl">Now (live stations)</p>
-    <p class="hint" id="atmoInfo" style="white-space: pre-line"></p>
-    <p class="hint">Forecast: weather data by Open-Meteo.com (MeteoSwiss ICON)</p>
+    <label id="fxIntRow" hidden>Intensity (manual) <input type="range" id="fxInt" min="0.1" max="1" step="0.05" value="0.6"></label>
+    <label><input type="checkbox" id="chkAtmo"> Haze and dull sky</label>
+    <label><input type="checkbox" id="chkClouds"> Clouds (forecast)</label>
+    <label><input type="checkbox" id="chkSun"> Real sun, day and night</label>
+    <label><input type="checkbox" id="chkShadows"> Shadows (heavier)</label>
+    <button id="btnForecast">Forecast player</button>
+    <p class="hint">Sun and shadows follow the time of the forecast player. Sources: MeteoSwiss (stations); forecast: MeteoSwiss ICON via Open-Meteo.com</p>
   </details>
 
   </details>
@@ -253,6 +260,31 @@
     <div id="profPlot"><canvas id="profCanvas"></canvas></div>
     <div id="profStats"></div>
     <p class="hint" id="profNote"></p>
+  </div>
+</div>
+<div id="fcPanel" hidden>
+  <div id="fcHead">
+    <span>Forecast</span>
+    <span id="fcSub">MeteoSwiss ICON via Open-Meteo</span>
+    <span class="profBtns">
+      <button id="fcCollapse" aria-label="Minimise" title="Minimise">&#9662;</button>
+      <button id="fcClose" aria-label="Close" title="Close">×</button>
+    </span>
+  </div>
+  <div id="fcBody">
+    <div id="fcControls">
+      <button id="fcPlay" title="Play" aria-label="Play">&#9654;</button>
+      <button id="fcNow" title="Back to now">Now</button>
+      <input type="range" id="fcTime" min="0" max="48" step="1" value="0" aria-label="Forecast hour">
+      <select id="fcSpeed" aria-label="Speed">
+        <option value="2000">Slow</option>
+        <option value="1000" selected>Normal</option>
+        <option value="500">Fast</option>
+      </select>
+    </div>
+    <div id="fcLbl">Now</div>
+    <p class="hint" id="atmoInfo" style="white-space: pre-line"></p>
+    <p class="hint" id="fxStatus"></p>
   </div>
 </div>
 <div id="tools" role="toolbar" aria-label="Tools">
@@ -327,6 +359,11 @@
       <button id="btnX3Export">Export</button>
       <p class="hint" id="x3Status"></p>
     </div>
+  </div>
+  <div class="tool">
+    <button id="toolForecast" title="Weather forecast player" aria-label="Weather forecast player" aria-expanded="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7 9.5 4.25 4.25 0 0 0 7 18z"/></svg>
+    </button>
   </div>
 </div>
 <div id="nav" role="group" aria-label="Navigation">
@@ -521,8 +558,10 @@ async function addTileset(key, url, label) {
   await waitUntil(() => scene.globe.tilesLoaded, 10000);
   await addTileset("buildings", CONFIG.buildings, "buildings");
   await waitUntil(() => tilesets.buildings && tilesets.buildings.tilesLoaded, 10000);
-  await addTileset("bridges", CONFIG.bridges, "bridges");
-  await waitUntil(() => tilesets.bridges && tilesets.bridges.tilesLoaded, 8000);
+  if (chkBridges.checked) {
+    await addTileset("bridges", CONFIG.bridges, "bridges");
+    await waitUntil(() => tilesets.bridges && tilesets.bridges.tilesLoaded, 8000);
+  }
   if (chkVegetation.checked) {
     await addTileset("vegetation", CONFIG.vegetation, "vegetation");
     await waitUntil(() => tilesets.vegetation && tilesets.vegetation.tilesLoaded, 8000);
@@ -530,6 +569,12 @@ async function addTileset(key, url, label) {
   await addTileset("names", CONFIG.names, "place names");
   if (/^Loading/.test(statusEl.textContent)) setStatus("");
 })();
+let brgLoading = false;                      // bridges are loaded the first time they are switched on
+chkBridges.addEventListener("change", () => {
+  if (!chkBridges.checked || tilesets.bridges || brgLoading) return;
+  brgLoading = true;
+  addTileset("bridges", CONFIG.bridges, "bridges").then(() => { if (/^Loading/.test(statusEl.textContent)) setStatus(""); });
+});
 let vegLoading = false;                      // vegetation is loaded the first time it is switched on
 chkVegetation.addEventListener("change", () => {
   if (!chkVegetation.checked || tilesets.vegetation || vegLoading) return;
@@ -763,7 +808,7 @@ function fxTick() {
   fxStatus.textContent = msg;
 }
 setInterval(fxTick, 1000);
-fxSel.addEventListener("change", fxTick);
+fxSel.addEventListener("change", () => { document.getElementById("fxIntRow").hidden = !(fxSel.value === "rain" || fxSel.value === "snow"); fxTick(); });
 
 // ---------- Forecast, live atmosphere, clouds and sun ----------
 const chkAtmo = document.getElementById("chkAtmo");
@@ -957,11 +1002,16 @@ viewer.shadowMap.size = 2048;             // moderate quality: shadows are costl
 viewer.shadowMap.softShadows = false;
 viewer.shadowMap.maximumDistance = 4000;  // only shadows within 4 km of the camera
 viewer.shadowMap.darkness = 0.5;
+// Every launch looks the same: until the real sun or shadows are switched on, the clock stays at a fixed reference time
+// (the light on buildings follows the clock, so the real time of day must not leak into the default view).
+const REF_TIME = Cesium.JulianDate.fromIso8601("2025-09-21T10:30:00Z");
+viewer.clock.shouldAnimate = false;
+viewer.clock.currentTime = REF_TIME;
 function sunUpdate() {
   scene.globe.enableLighting = chkSun.checked;
   viewer.shadows = chkShadows.checked;
   viewer.terrainShadows = chkShadows.checked ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.RECEIVE_ONLY;
-  if (chkSun.checked || chkShadows.checked) viewer.clock.currentTime = Cesium.JulianDate.fromDate(new Date(Date.now() + fcOffset * 3600e3));
+  viewer.clock.currentTime = chkSun.checked || chkShadows.checked ? Cesium.JulianDate.fromDate(new Date(Date.now() + fcOffset * 3600e3)) : REF_TIME;
   scene.requestRender();
 }
 chkSun.addEventListener("change", sunUpdate);
@@ -973,13 +1023,48 @@ function fcLabel() {
     : new Date(Date.now() + fcOffset * 3600e3).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) +
       " (+" + fcOffset + " h, ICON forecast)";
 }
-fcTime.addEventListener("input", () => {
+function setOffset(h) {
   ensureForecast();
-  fcOffset = +fcTime.value;
+  fcOffset = h; fcTime.value = h;
   fcLabel();
   wxSource.show = chkWx.checked && fcOffset === 0;      // station markers show live values only
   sunUpdate(); applyClouds(); fxTick();
+}
+fcTime.addEventListener("input", () => setOffset(+fcTime.value));
+
+// ---------- Forecast player: a docked bar, opened from the tool column or the left panel ----------
+const fcPanel = document.getElementById("fcPanel"), fcPlay = document.getElementById("fcPlay"), fcSpeed = document.getElementById("fcSpeed");
+const toolForecast = document.getElementById("toolForecast");
+let fcTimer = null;
+function fcStop() { if (fcTimer) { clearInterval(fcTimer); fcTimer = null; } fcPlay.innerHTML = "&#9654;"; fcPlay.title = "Play"; }
+function fcStart() {
+  fcStop(); fcPlay.innerHTML = "&#10074;&#10074;"; fcPlay.title = "Pause";
+  fcTimer = setInterval(() => setOffset(fcOffset >= +fcTime.max ? 0 : fcOffset + 1), +fcSpeed.value);
+}
+function openForecastPlayer() {
+  closeProfile();                                       // one docked window at a time
+  ensureForecast();
+  fcPanel.hidden = false; toolForecast.classList.add("on"); toolForecast.setAttribute("aria-expanded", "true");
+  setProfH();
+}
+function closeForecastPlayer() {
+  if (fcPanel.hidden) return;
+  fcStop(); setOffset(0);                               // closing returns to the live view
+  fcPanel.hidden = true; toolForecast.classList.remove("on"); toolForecast.setAttribute("aria-expanded", "false");
+  setProfH();
+}
+const toggleForecastPlayer = () => (fcPanel.hidden ? openForecastPlayer() : closeForecastPlayer());
+toolForecast.addEventListener("click", toggleForecastPlayer);
+document.getElementById("btnForecast").addEventListener("click", toggleForecastPlayer);
+document.getElementById("fcClose").addEventListener("click", closeForecastPlayer);
+document.getElementById("fcCollapse").addEventListener("click", () => {
+  const c = fcPanel.classList.toggle("collapsed"), b = document.getElementById("fcCollapse");
+  b.innerHTML = c ? "&#9652;" : "&#9662;"; b.title = c ? "Show the player" : "Minimise";
+  setProfH();
 });
+fcPlay.addEventListener("click", () => (fcTimer ? fcStop() : fcStart()));
+fcSpeed.addEventListener("change", () => { if (fcTimer) fcStart(); });
+document.getElementById("fcNow").addEventListener("click", () => { fcStop(); setOffset(0); });
 
 // ---------- swissNAMES3D: labels drawn from the tiles' feature metadata ----------
 // The tileset has no visible text of its own: each feature carries text, type, font size, distance limit and position.
@@ -1650,6 +1735,7 @@ function profileStats(P) {
 }
 async function showProfile() {
   if (points.length < 2) return;
+  closeForecastPlayer();                            // one docked window at a time
   const my = ++profToken;
   profPanel.hidden = false; profNote.textContent = ""; profSrc.textContent = ""; profStats.textContent = "Loading the profile…"; prof = null; setProfH();
   const en = profileLv95(points);
@@ -1733,7 +1819,8 @@ function profMove(ev) {
   if (i !== profHover) { profHover = i; drawProfile(); profMarkerAt(i); }
 }
 function setProfH() {                              // make room for the docked window, then redraw
-  document.documentElement.style.setProperty("--profH", (profPanel.hidden ? 0 : profPanel.offsetHeight) + "px");
+  const h = [profPanel, document.getElementById("fcPanel")].reduce((m, p) => (p.hidden ? m : Math.max(m, p.offsetHeight)), 0);
+  document.documentElement.style.setProperty("--profH", h + "px");
   requestAnimationFrame(() => { drawProfile(); scene.requestRender(); });
 }
 function closeProfile() {
