@@ -348,7 +348,7 @@
   </div>
   <div class="tool">
     <button id="toolMove" title="Fly or walk" aria-label="Fly or walk" aria-expanded="false">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22.5 1.5L1.5 10l8.3 3.4L13.5 22z"/><path d="M22.5 1.5L9.8 13.4"/><path d="M9.8 13.4L9.6 19l3.9-3.2"/></svg>
     </button>
     <div class="tool-pop" id="popMove" hidden>
       <h3><span>Fly or walk</span><button class="pop-x" data-close="popMove" aria-label="Close" title="Close">×</button></h3>
@@ -659,6 +659,8 @@ const WX_PARAMS = {
   tre200s0: ["Temperature", "°C"], ure200s0: ["Humidity", "%"], rre150z0: ["Precipitation (10 min)", "mm"],
   fu3010z0: ["Wind speed", "km/h"], fu3010z1: ["Gust", "km/h"], dkl010z0: ["Wind direction", "°"],
   sre000z0: ["Sunshine (10 min)", "min"], gre000z0: ["Global radiation", "W/m²"], tde200s0: ["Dew point", "°C"],
+  ta1tows0: ["Temperature (tower)", "°C"], uretows0: ["Humidity (tower)", "%"], tdetows0: ["Dew point (tower)", "°C"],
+  fu3towz0: ["Wind speed (tower)", "km/h"], fu3towz1: ["Gust (tower)", "km/h"], dv1towz0: ["Wind direction (tower)", "°"],
   prestas0: ["Pressure (station)", "hPa"], pp0qnhs0: ["Pressure QNH", "hPa"], pp0qffs0: ["Pressure QFF", "hPa"]
 };
 const wxSource = new Cesium.CustomDataSource("weather");
@@ -714,7 +716,7 @@ viewer.dataSources.add(snowSource);
 const chkSnow = document.getElementById("chkSnow"), snowInfo = document.getElementById("snowInfo");
 let snowLoadedAt = 0, snowLoading = false;
 // Label above the dot, like the weather stations; one line higher when the temperature labels are shown at the same place
-const snowLabelY = () => (document.getElementById("chkWx").checked ? -50 : -24);
+const snowLabelY = () => (document.getElementById("chkWx").checked ? -82 : -56);
 function snowLabels() {
   snowSource.entities.values.forEach((e) => { if (e.label) e.label.pixelOffset = new Cesium.Cartesian2(0, snowLabelY()); });
   scene.requestRender();
@@ -773,8 +775,8 @@ async function loadSnow() {
       } else if (!rows.length) Object.keys(p).filter((k) => p[k] !== null && typeof p[k] !== "object").forEach((k) => rows.push([prettyKey(k), String(p[k])]));
       const ent = snowSource.entities.add({
         name: String(p.station_name || p.name || p.label || p.station || f.id || "Station"),
-        position: Cesium.Cartesian3.fromDegrees(lon, lat, 30),
-        billboard: { image: snowIcon((isNaN(v) ? Cesium.Color.GRAY : snowColor(Math.round(v / 10) * 10)).toCssColorString()), scale: 0.8,
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, 60),
+        billboard: { image: snowIcon((isNaN(v) ? Cesium.Color.GRAY : snowColor(Math.round(v / 10) * 10)).toCssColorString()), scale: 0.8, verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
                  heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
                  disableDepthTestDistance: 5000, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 400000) },
         label: isNaN(v) ? undefined : { text: Math.round(v) + " cm", font: "13px sans-serif", showBackground: true,
@@ -842,11 +844,11 @@ async function refreshWeather() {
       m.rows.forEach((r) => { if (r[c.abbr]) wxStations[r[c.abbr]] = { name: r[c.name], lat: +r[c.lat], lon: +r[c.lon] }; });
     }
     const d = parseTable(await fetchText(WX.now), (l) => /^station/i.test(l) && l.split(";").length > 4);
-    const iT = d.header.indexOf("tre200s0");
+    const iT = ["tre200s0", "ta1tows0"].map((x) => d.header.indexOf(x)).find((i) => i >= 0) ?? -1;   // tower stations (e.g. Bantiger) have no standard temperature
     let n = 0, stamp = "";
     wxSource.entities.removeAll();
     const latest = [];
-    const num = (r, id) => { const i = d.header.indexOf(id); return i >= 0 ? parseFloat(r[i]) : NaN; };
+    const num = (r, ...ids) => { for (const id of ids) { const i = d.header.indexOf(id), v = i >= 0 ? parseFloat(r[i]) : NaN; if (isFinite(v)) return v; } return NaN; };
     d.rows.forEach((r) => {
       const st = wxStations[r[0]];
       if (!st || !isFinite(st.lat) || !isFinite(st.lon)) return;
@@ -863,17 +865,17 @@ async function refreshWeather() {
                rows.push(["Measured at", dt.toLocaleString()]); }
       const ent = wxSource.entities.add({
         name: st.name + " (" + r[0] + ")",
-        position: Cesium.Cartesian3.fromDegrees(st.lon, st.lat, 30),
-        billboard: { image: weatherIcon((isNaN(temp) ? Cesium.Color.GRAY : tempColor(Math.round(temp / 2) * 2)).toCssColorString()), scale: 0.8,
+        position: Cesium.Cartesian3.fromDegrees(st.lon, st.lat, 60),
+        billboard: { image: weatherIcon((isNaN(temp) ? Cesium.Color.GRAY : tempColor(Math.round(temp / 2) * 2)).toCssColorString()), scale: 0.8, verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
                  heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
                  disableDepthTestDistance: 5000, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 400000) },
         label: isNaN(temp) ? undefined : { text: temp.toFixed(1) + " °C", font: "13px sans-serif", showBackground: true,
-                 backgroundColor: Cesium.Color.BLACK.withAlpha(0.65), pixelOffset: new Cesium.Cartesian2(0, -24),
+                 backgroundColor: Cesium.Color.BLACK.withAlpha(0.65), pixelOffset: new Cesium.Cartesian2(0, -56),
                  heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, disableDepthTestDistance: 5000,
                  distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 150000) }
       });
       ent.wx = { rows };
-      latest.push({ name: st.name, lat: st.lat, lon: st.lon, temp, precip: num(r, "rre150z0"), ws: num(r, "fu3010z0"), wd: num(r, "dkl010z0"), hum: num(r, "ure200s0"), dew: num(r, "tde200s0"), sun: num(r, "sre000z0"), rad: num(r, "gre000z0") });
+      latest.push({ name: st.name, lat: st.lat, lon: st.lon, temp, precip: num(r, "rre150z0"), ws: num(r, "fu3010z0", "fu3towz0"), wd: num(r, "dkl010z0", "dv1towz0"), hum: num(r, "ure200s0", "uretows0"), dew: num(r, "tde200s0", "tdetows0"), sun: num(r, "sre000z0"), rad: num(r, "gre000z0") });
       n++;
     });
     wxLatest = latest;
