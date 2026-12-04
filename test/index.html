@@ -1225,6 +1225,7 @@ document.querySelectorAll(".lang a").forEach((a) => a.addEventListener("click", 
 
 // Fog simulation (a toy, not data): a soft fog sheet at a chosen altitude; the terrain sticks out above it
 const chkFog = document.getElementById("chkFog"), fogH = document.getElementById("fogH"), fogVal = document.getElementById("fogVal");
+const GEOID_N = 49;      // geoid height in Switzerland (ellipsoidal height minus height above sea level), about 47 to 52 m depending on the place
 const FOGR = { west: 4.9, east: 11.6, south: 45.25, north: 48.4 };
 let fogCanvas = null, fogSheets = [], fogPending = false;
 function fogTexture() {
@@ -1251,7 +1252,7 @@ function buildFog() {
   fogSheets.forEach((s) => scene.primitives.remove(s.prim)); fogSheets = [];
   if (chkFog.checked) {
     if (!fogCanvas) fogCanvas = fogTexture();
-    const h = +fogH.value;
+    const h = +fogH.value + GEOID_N;                       // the viewer works in ellipsoidal heights; the slider is in metres above sea level
     [[-120, 0.5], [0, 0.85]].forEach(([off, sub]) => {       // two thin sheets: the lower one softens where fog meets the slopes
       const mat = Cesium.Material.fromType("Image", { image: fogCanvas, color: new Cesium.Color(1, 1, 1, sub) });
       const prim = new Cesium.Primitive({
