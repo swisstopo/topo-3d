@@ -72,6 +72,11 @@
   #searchResults { position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: var(--bg); border-radius: 4px;
                    box-shadow: var(--shadow); max-height: 60vh; overflow: auto; }
   #searchResults:empty { display: none; }
+  .right { justify-self: end; display: flex; align-items: center; gap: 14px; }
+  .lang { display: flex; gap: 10px; font: 600 12px system-ui, sans-serif; }
+  .lang a { color: var(--muted); text-decoration: none; }
+  .lang a:hover { color: var(--fg); text-decoration: underline; }
+  .lang a.on { color: var(--fg); border-bottom: 2px solid var(--accent); }
   .credits { justify-self: end; text-align: right; font-size: 11px; line-height: 1.3; color: var(--muted); white-space: nowrap; }
   .cesium-viewer-toolbar, .cesium-viewer-fullscreenContainer { top: 72px !important; }
 
@@ -149,7 +154,7 @@
   #nav button.wide { width: auto; padding: 0 12px; border-radius: 17px; font-size: 12px; }
   #nav .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
   #navNeedle { transform-origin: 12px 12px; }
-  @media (max-width: 800px) { #banner { grid-template-columns: auto 1fr; } .credits, #logoFallback .wordmark { display: none; } #logoImg { height: 42px; max-width: 55vw; } }
+  @media (max-width: 800px) { #banner { grid-template-columns: auto 1fr; } .right, #logoFallback .wordmark { display: none; } #logoImg { height: 42px; max-width: 55vw; } }
   @media (max-width: 600px) { #nav { transform: translateX(-50%) scale(.9); } }
   .info-panel { left: auto; right: 66px; top: 112px; width: 310px; max-height: calc(100% - 190px); }
   .info-panel h1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -191,7 +196,11 @@
     </button>
     <div id="searchResults"></div>
   </div>
-  <div class="credits"><div>©swisstopo</div><div>Abgeleitete Modelle</div><div>Modèles dérivés (TGMM)</div></div>
+  <div class="right">
+    <!-- Language links: a demo of where the language switch will go (no translation yet) -->
+    <nav class="lang" aria-label="Language"><a href="#" data-lang="de">DE</a><a href="#" data-lang="fr">FR</a><a href="#" data-lang="it">IT</a><a href="#" data-lang="en" class="on">EN</a></nav>
+    <div class="credits"><div>©swisstopo</div><div>Abgeleitete Modelle</div><div>Modèles dérivés (TGMM)</div></div>
+  </div>
 </header>
 
 <div class="panel">
@@ -219,6 +228,8 @@
     <summary>Weather and sky</summary>
     <label><input type="checkbox" id="chkWx" checked> MeteoSwiss stations (live)</label>
     <p class="hint" id="wxInfo">Loading…</p>
+    <label><input type="checkbox" id="chkSnow"> Snow depth, stations (1 day)</label>
+    <p class="hint" id="snowInfo">Off. MeteoSwiss/SLF measurements via geo.admin.ch, no interpolation.</p>
     <label>Rain and snow
       <select id="fxSel">
         <option value="auto">Auto (live data or forecast)</option>
@@ -232,6 +243,9 @@
     <label><input type="checkbox" id="chkClouds"> Clouds (forecast)</label>
     <label><input type="checkbox" id="chkSun"> Real sun, day and night</label>
     <label><input type="checkbox" id="chkShadows"> Shadows (heavier)</label>
+    <label><input type="checkbox" id="chkFog"> Fog upper limit (simulation)</label>
+    <label id="fogRow" hidden>Limit <input type="range" id="fogH" min="400" max="2500" step="50" value="1000"> <span id="fogVal">1000 m</span></label>
+    <p class="hint" id="fogHint" hidden>Simulation only: not based on measurements or forecasts. Metres above sea level.</p>
     <button id="btnForecast">Forecast player</button>
     <p class="hint">Opening the forecast player switches haze, clouds and real sun on while it is open. Sun and shadows follow the time of the forecast player. Sources: MeteoSwiss (stations); forecast: MeteoSwiss ICON via Open-Meteo.com</p>
   </details>
@@ -600,6 +614,73 @@ viewer.dataSources.add(wxSource);
 const chkWx = document.getElementById("chkWx");
 const wxInfo = document.getElementById("wxInfo");
 chkWx.addEventListener("change", () => { wxSource.show = chkWx.checked; scene.requestRender(); });
+
+// Snow depth at stations (MeteoSwiss/SLF, geo.admin.ch layer "Snow depth, 1 day"): measured points only, no interpolation
+const SNOW_URL = "https://data.geo.admin.ch/ch.meteoschweiz.messwerte-gesamtschnee-1d/ch.meteoschweiz.messwerte-gesamtschnee-1d_en.json";
+const snowSource = new Cesium.CustomDataSource("snow");
+snowSource.show = false;
+viewer.dataSources.add(snowSource);
+const chkSnow = document.getElementById("chkSnow"), snowInfo = document.getElementById("snowInfo");
+let snowLoadedAt = 0, snowLoading = false;
+function lv95ToWgs(E, N) {                      // swisstopo approximate formulas, good to about 1 m
+  const y = (E - 2600000) / 1e6, x = (N - 1200000) / 1e6;
+  const lon = 2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x - 0.0436 * y * y * y;
+  const lat = 16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x - 0.0447 * y * y * x - 0.0140 * x * x * x;
+  return [(lon * 100) / 36, (lat * 100) / 36];
+}
+function snowValueKey(p) {
+  const keys = Object.keys(p).filter((k) => typeof p[k] !== "object" && p[k] !== null && p[k] !== "" && isFinite(parseFloat(p[k])));
+  const bad = /measure|messh|sensor|height_?m|altitude|elev|lon|lat|coord|time|date|(^|_)id$|^id/i;
+  return keys.find((k) => /^(value|wert)$/i.test(k)) || keys.find((k) => /snow|schnee|depth|tiefe|(^|_)hs/i.test(k) && !bad.test(k));
+}
+const prettyKey = (k) => k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+async function loadSnow() {
+  if (snowLoading) return;
+  snowLoading = true; snowInfo.textContent = "Loading…";
+  try {
+    const r = await fetch(SNOW_URL, { cache: "no-cache" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const feats = (await r.json()).features || [];
+    snowSource.entities.removeAll();
+    let n = 0, withVal = 0, keys = [];
+    feats.forEach((f) => {
+      const c = f.geometry && f.geometry.type === "Point" && f.geometry.coordinates;
+      if (!c) return;
+      let lon = +c[0], lat = +c[1];
+      if (Math.abs(lon) > 180) [lon, lat] = lv95ToWgs(+c[0], +c[1]);
+      if (!isFinite(lon) || !isFinite(lat)) return;
+      const p = f.properties || {};
+      if (!keys.length) keys = Object.keys(p);
+      const vk = snowValueKey(p), v = vk ? parseFloat(p[vk]) : NaN;
+      const rows = Object.keys(p).filter((k) => p[k] !== null && p[k] !== "" && typeof p[k] !== "object").map((k) => [prettyKey(k), String(p[k])]);
+      const ent = snowSource.entities.add({
+        name: String(p.station_name || p.name || p.label || p.station || f.id || "Station"),
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, 30),
+        point: { pixelSize: 9, color: isNaN(v) ? Cesium.Color.GRAY : Cesium.Color.fromHsl(0.58, 0.85, 0.9 - 0.5 * Math.min(1, v / 150)),
+                 outlineColor: Cesium.Color.WHITE, outlineWidth: 2, heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+                 disableDepthTestDistance: 5000, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 400000) },
+        label: isNaN(v) ? undefined : { text: Math.round(v) + " cm", font: "13px sans-serif", showBackground: true,
+                 backgroundColor: Cesium.Color.BLACK.withAlpha(0.65), pixelOffset: new Cesium.Cartesian2(0, 18),
+                 heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, disableDepthTestDistance: 5000,
+                 distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 150000) }
+      });
+      ent.wx = { rows, title: "Snow depth station" };
+      n++; if (!isNaN(v)) withVal++;
+    });
+    snowLoadedAt = Date.now();
+    snowInfo.textContent = n + " stations (MeteoSwiss/SLF, updated daily)" + (n && !withVal ? "; no depth value recognised, fields: " + keys.join(", ") : "");
+    scene.requestRender();
+  } catch (e) {
+    console.error(e);
+    snowInfo.textContent = "Snow depth failed: " + (e.message || e);
+  }
+  snowLoading = false;
+}
+chkSnow.addEventListener("change", () => {
+  snowSource.show = chkSnow.checked && fcOffset === 0;
+  if (chkSnow.checked && Date.now() - snowLoadedAt > 30 * 60e3) loadSnow();
+  scene.requestRender();
+});
 
 async function fetchText(url) {
   const r = await fetch(url, { cache: "no-cache" });     // always revalidate: we want the latest file
@@ -1019,6 +1100,64 @@ function cloudFade() {
   }
 }
 scene.preUpdate.addEventListener(() => { if (cloudSheets && chkClouds.checked) cloudFade(); });
+
+document.querySelectorAll(".lang a").forEach((a) => a.addEventListener("click", (e) => e.preventDefault()));   // demo only: no translation yet
+
+// Fog simulation (a toy, not data): a soft fog sheet at a chosen altitude; the terrain sticks out above it
+const chkFog = document.getElementById("chkFog"), fogH = document.getElementById("fogH"), fogVal = document.getElementById("fogVal");
+const FOGR = { west: 4.9, east: 11.6, south: 45.25, north: 48.4 };
+let fogCanvas = null, fogSheets = [], fogPending = false;
+function fogTexture() {
+  const noise = makeNoise(71, 16), W = CL.w, H = CL.h, fade = 0.07;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const g = cv.getContext("2d"), img = g.createImageData(W, H), d = img.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const n = noise[y * W + x], i = (y * W + x) * 4;
+    const edge = sstep(0, 1, Math.min(Math.min(y, H - 1 - y) / (H * fade), Math.min(x, W - 1 - x) / (W * fade)));
+    d[i] = Math.round(196 + 59 * n); d[i + 1] = Math.round(203 + 52 * n); d[i + 2] = Math.round(214 + 41 * n);
+    d[i + 3] = Math.round(255 * (0.84 + 0.16 * n) * edge);
+  }
+  g.putImageData(img, 0, 0);
+  return cv;
+}
+function fogFade() {
+  const ch = viewer.camera.positionCartographic.height, g = 0.65 + 0.35 * atmo.shade;
+  for (const s of fogSheets) {
+    const f = clamp01(Math.abs(ch - s.h) / 250) * s.sub, c = s.mat.uniforms.color;
+    if (!c || c.red !== g || c.alpha !== f) s.mat.uniforms.color = new Cesium.Color(g, g, g, f);
+  }
+}
+function buildFog() {
+  fogSheets.forEach((s) => scene.primitives.remove(s.prim)); fogSheets = [];
+  if (chkFog.checked) {
+    if (!fogCanvas) fogCanvas = fogTexture();
+    const h = +fogH.value;
+    [[-120, 0.55], [0, 1]].forEach(([off, sub]) => {       // two thin sheets: the lower one softens where fog meets the slopes
+      const mat = Cesium.Material.fromType("Image", { image: fogCanvas, color: new Cesium.Color(1, 1, 1, sub) });
+      const prim = new Cesium.Primitive({
+        geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.RectangleGeometry({
+          rectangle: Cesium.Rectangle.fromDegrees(FOGR.west, FOGR.south, FOGR.east, FOGR.north), height: h + off,
+          vertexFormat: Cesium.EllipsoidSurfaceAppearance.VERTEX_FORMAT }) }),
+        appearance: new Cesium.EllipsoidSurfaceAppearance({ aboveGround: true, translucent: true, material: mat }),
+        asynchronous: false, releaseGeometryInstances: true
+      });
+      scene.primitives.add(prim);
+      fogSheets.push({ prim, mat, h: h + off, sub });
+    });
+    fogFade();
+  }
+  scene.requestRender();
+}
+chkFog.addEventListener("change", () => {
+  document.getElementById("fogRow").hidden = document.getElementById("fogHint").hidden = !chkFog.checked;
+  buildFog();
+});
+fogH.addEventListener("input", () => {
+  fogVal.textContent = fogH.value + " m";
+  if (!chkFog.checked || fogPending) return;
+  fogPending = true; requestAnimationFrame(() => { fogPending = false; buildFog(); });
+});
+scene.preUpdate.addEventListener(() => { if (fogSheets.length) fogFade(); });
 chkClouds.addEventListener("change", () => { if (chkClouds.checked) ensureForecast(); applyClouds(); renderAtmoInfo(); });
 
 async function refreshClouds() {
@@ -1101,6 +1240,7 @@ function setOffset(h) {
   fcOffset = h; fcTime.value = h;
   fcLabel();
   wxSource.show = chkWx.checked && fcOffset === 0;      // station markers show live values only
+  snowSource.show = chkSnow.checked && fcOffset === 0;
   sunUpdate(); applyClouds(); fxTick();
 }
 fcTime.addEventListener("input", () => setOffset(+fcTime.value));
@@ -1458,6 +1598,7 @@ function exportView() {
     const W = out.width, H = out.height, bar = Math.max(22, Math.round(H * 0.032));
     const parts = ["©swisstopo", "Abgeleitete Modelle", "Modèles dérivés (TGMM)"];
     if (chkWx.checked && fcOffset === 0) parts.push("Weather: MeteoSwiss");
+    if (chkSnow.checked && fcOffset === 0) parts.push("Snow depth: MeteoSwiss/SLF via geo.admin.ch");
     if (chkClouds.checked && cloudSheets) parts.push("Clouds: MeteoSwiss ICON via Open-Meteo");
     const when = new Date().toLocaleString() + (fcOffset > 0 ? " · forecast for " + new Date(Date.now() + fcOffset * 3600e3).toLocaleString() : "");
     ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, H - bar, W, bar);
@@ -1603,7 +1744,7 @@ function renderInfo() {
   if (!f) { infoPanel.hidden = true; return; }
   infoPanel.hidden = false;
   if (f.id && f.id.wx) {                                    // weather station: all its values
-    infoTitle.textContent = "Weather station";
+    infoTitle.textContent = f.id.wx.title || "Weather station";
     addRow("Station", f.id.name);
     f.id.wx.rows.forEach(([k, v]) => addRow(k, v));
     return;
