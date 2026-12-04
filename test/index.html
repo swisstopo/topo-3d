@@ -72,6 +72,20 @@
   #searchResults { position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: var(--bg); border-radius: 4px;
                    box-shadow: var(--shadow); max-height: 60vh; overflow: auto; }
   #searchResults:empty { display: none; }
+  .helpbtn { font: 600 12px system-ui, sans-serif; padding: 4px 11px; border: 1px solid var(--line); border-radius: 14px;
+             background: transparent; color: var(--fg); cursor: pointer; }
+  .helpbtn:hover { border-color: var(--accent); }
+  .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.4); }
+  .modal[hidden] { display: none; }
+  .modal-card { background: var(--bg); color: var(--fg); border-top: 3px solid var(--accent); border-radius: 4px; box-shadow: var(--shadow);
+                padding: 14px 18px 16px; width: min(560px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; box-sizing: border-box; }
+  .modal-card h2 { margin: 0 0 6px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+  .helpx { margin: 0; padding: 0 8px; line-height: 1.4; }
+  .modal-card h3 { font-size: 13px; margin: 14px 0 4px; }
+  .modal-card table { border-collapse: collapse; font-size: 13px; width: 100%; }
+  .modal-card td { padding: 3px 8px 3px 0; vertical-align: top; }
+  .modal-card td:first-child { white-space: nowrap; color: var(--muted); width: 38%; }
+  .tool-pop button[aria-pressed="true"] { background: var(--accent); color: #fff; }
   .right { justify-self: end; display: flex; align-items: center; gap: 14px; }
   .lang { display: flex; gap: 10px; font: 600 12px system-ui, sans-serif; }
   .lang a { color: var(--muted); text-decoration: none; }
@@ -198,6 +212,7 @@
   </div>
   <div class="right">
     <!-- Language links: a demo of where the language switch will go (no translation yet) -->
+    <button class="helpbtn" id="btnHelp" aria-haspopup="dialog">Help</button>
     <nav class="lang" aria-label="Language"><a href="#" data-lang="de">DE</a><a href="#" data-lang="fr">FR</a><a href="#" data-lang="it">IT</a><a href="#" data-lang="en" class="on">EN</a></nav>
     <div class="credits"><div>©swisstopo</div><div>Abgeleitete Modelle</div><div>Modèles dérivés (TGMM)</div></div>
   </div>
@@ -301,11 +316,46 @@
     <p class="hint" id="fxStatus"></p>
   </div>
 </div>
+<div id="helpModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="modal-card">
+    <h2><span id="helpTitle">Help</span><button class="helpx" id="helpClose" aria-label="Close" title="Close">×</button></h2>
+    <h3>Moving the view (mouse)</h3>
+    <table>
+      <tr><td>Left button, drag</td><td>Move the view over the earth</td></tr>
+      <tr><td>Wheel, or right button drag</td><td>Zoom</td></tr>
+      <tr><td>Middle button drag, or Ctrl + left drag</td><td>Tilt and turn around the point in the centre</td></tr>
+      <tr><td>Click on a building</td><td>Show its attributes</td></tr>
+    </table>
+    <h3>Fly and walk (tool with the paper plane)</h3>
+    <table>
+      <tr><td>Fly or Walk button</td><td>Switches the mode on; the same button again switches it off. Esc or closing the tool window also stops it.</td></tr>
+      <tr><td>W A S D or arrow keys</td><td>Forward, left, back, right</td></tr>
+      <tr><td>Q / E (flying)</td><td>Down / up</td></tr>
+      <tr><td>Mouse, left button drag</td><td>Look around</td></tr>
+      <tr><td>Shift</td><td>Faster (flying) or running (walking)</td></tr>
+      <tr><td>Speed slider</td><td>Multiplies the speed. When flying, the speed also grows with the height above the ground.</td></tr>
+      <tr><td>Walking</td><td>Click the ground where you want to stand. You then walk at eye height (1.7 m) over the terrain and can walk through buildings.</td></tr>
+    </table>
+    <p class="hint">More help and background information will follow.</p>
+  </div>
+</div>
 <div id="tools" role="toolbar" aria-label="Tools">
   <div class="tool">
     <button id="toolHome" title="Back to the start view" aria-label="Back to the start view">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 10v9.5h5v-6h3v6h5V10"/></svg>
     </button>
+  </div>
+  <div class="tool">
+    <button id="toolMove" title="Fly or walk" aria-label="Fly or walk" aria-expanded="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>
+    </button>
+    <div class="tool-pop" id="popMove" hidden>
+      <h3><span>Fly or walk</span><button class="pop-x" data-close="popMove" aria-label="Close" title="Close">×</button></h3>
+      <button id="btnFly" aria-pressed="false">Fly</button>
+      <button id="btnWalk" aria-pressed="false">Walk</button>
+      <label>Speed <input type="range" id="moveSpeed" min="0.25" max="4" step="0.25" value="1"></label>
+      <p class="hint" id="moveHint">Choose Fly or Walk. Closing this window stops the mode.</p>
+    </div>
   </div>
   <div class="tool">
     <button id="toolMeasure" title="Measure distance" aria-label="Measure distance" aria-expanded="false">
@@ -639,6 +689,13 @@ function snowValueKey(p) {
   const bad = /measure|messh|sensor|height_?m|altitude|elev|lon|lat|coord|time|date|(^|_)id$|^id/i;
   return keys.find((k) => /^(value|wert)$/i.test(k)) || keys.find((k) => /snow|schnee|depth|tiefe|(^|_)hs/i.test(k) && !bad.test(k));
 }
+function fmtTs(v) {                               // same format as the weather stations: local date and time
+  const s = String(v).trim(); let d = null, m;
+  if ((m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(s))) d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]));
+  else if (/^\d+$/.test(s)) d = new Date(+s < 1e11 ? +s * 1000 : +s);
+  else d = new Date(s);
+  return d && !isNaN(d) ? d.toLocaleString() : s;
+}
 const prettyKey = (k) => k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 async function loadSnow() {
   if (snowLoading) return;
@@ -661,7 +718,7 @@ async function loadSnow() {
       if (vk && (!isFinite(v) || v >= 9999 || v < 0)) { skipped++; return; }     // 99999 = no measurement: station is not shown
       const rows = [];
       if (!isNaN(v)) rows.push(["Snow depth", Math.round(v) + " " + (p.unit || "cm")]);
-      if (p.reference_ts && p.reference_ts !== "-") rows.push(["Measured at", String(p.reference_ts)]);
+      if (p.reference_ts && p.reference_ts !== "-") rows.push(["Measured at", fmtTs(p.reference_ts)]);
       if (p.altitude !== undefined && p.altitude !== null && p.altitude !== "") rows.push(["Altitude", Math.round(+p.altitude) + " m"]);
       if (typeof p.description === "string") {            // the description is a small HTML table: show its rows as text
         const doc = new DOMParser().parseFromString(p.description, "text/html");
@@ -669,7 +726,7 @@ async function loadSnow() {
           const td = tr.querySelectorAll("td");
           if (td.length < 2) return;
           const k = td[0].textContent.trim(), val = td[1].textContent.replace(/\u00a0/g, " ").trim();
-          if (!k || !val || val === "-" || /^(station name|snow depth|link)$/i.test(k)) return;
+          if (!k || !val || val === "-" || /^(station name|snow depth|link|measurement (height|elevation))$/i.test(k)) return;
           rows.push([k, val]);
         });
       } else if (!rows.length) Object.keys(p).filter((k) => p[k] !== null && typeof p[k] !== "object").forEach((k) => rows.push([prettyKey(k), String(p[k])]));
@@ -1543,13 +1600,14 @@ setPanelCollapsed(window.matchMedia("(max-width: 800px)").matches);
 
 // ---------- Tool column: home, measure, export ----------
 const $ = (id) => document.getElementById(id);
-const POPS = [["toolMeasure", "popMeasure"], ["toolExport", "popExport"], ["toolX3", "popX3"]];
+const POPS = [["toolMove", "popMove"], ["toolMeasure", "popMeasure"], ["toolExport", "popExport"], ["toolX3", "popX3"]];
 function closePops(except) {                                  // the right-hand slot shows one thing at a time
   POPS.forEach(([b, p]) => {
     if (p === except) return;
     $(p).hidden = true; $(b).setAttribute("aria-expanded", "false"); $(b).classList.remove("on");
   });
   if (except !== "popMeasure" && measuring) setMeasuring(false);
+  if (except !== "popMove" && moveMode) setMoveMode(null);
   if (except !== "popX3" && areaDrawing) cancelAreaDrawing();
   infoPanel.classList.toggle("behind", !!except);
 }
@@ -1564,6 +1622,103 @@ POPS.forEach(([b, p]) => $(b).addEventListener("click", () => togglePop(b, p)));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(null); });
 document.querySelectorAll(".pop-x").forEach((b) => b.addEventListener("click", () => closePops(null)));
 $("toolHome").addEventListener("click", () => { closePops(null); goHome(); });
+
+// ---------- Fly and walk modes ----------
+// The camera is moved by our own code: keys move it, dragging the mouse turns it. Cesium's own mouse controls are switched off meanwhile.
+const EYE = 1.7, EARTH_R = 6371000;
+let moveMode = null, moveBusy = false, walkWait = false, moveSavedInputs = true, moveLast = 0, moveRaf = 0, moveH = 0, lookDrag = null;
+const moveKeys = new Set();
+const MOVE_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"]);
+const btnFly = $("btnFly"), btnWalk = $("btnWalk"), moveHint = $("moveHint"), moveSpeed = $("moveSpeed");
+const moveHandler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
+const MOVE_TEXT = {
+  none: "Choose Fly or Walk. Closing this window stops the mode.",
+  fly: "W A S D or arrows: move. Q / E: down / up. Drag the mouse: look around. Shift: faster. The speed grows with the height above the ground.",
+  walkWait: "Click the ground where you want to stand.",
+  walk: "W A S D or arrows: walk. Drag the mouse: look around. Shift: run. You follow the terrain and can walk through buildings."
+};
+function moveText() { moveHint.textContent = MOVE_TEXT[moveMode === "walk" ? (walkWait ? "walkWait" : "walk") : moveMode || "none"]; }
+function setMoveMode(m) {
+  const ssc = scene.screenSpaceCameraController;
+  moveHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_CLICK);
+  walkWait = false; moveKeys.clear(); lookDrag = null;
+  if (m && !moveMode) { moveSavedInputs = ssc.enableInputs; ssc.enableInputs = false; moveLast = performance.now(); moveRaf = requestAnimationFrame(moveLoop); }
+  if (!m && moveMode) { ssc.enableInputs = moveSavedInputs; cancelAnimationFrame(moveRaf); viewer.camera.cancelFlight(); moveBusy = false; viewer.canvas.style.cursor = ""; }
+  moveMode = m;
+  if (m === "walk") { walkWait = true; viewer.canvas.style.cursor = "crosshair"; moveHandler.setInputAction(onWalkPick, Cesium.ScreenSpaceEventType.LEFT_CLICK); }
+  else if (m) viewer.canvas.style.cursor = "";
+  btnFly.setAttribute("aria-pressed", String(m === "fly")); btnWalk.setAttribute("aria-pressed", String(m === "walk"));
+  moveText(); scene.requestRender();
+}
+function onWalkPick(click) {
+  const ray = viewer.camera.getPickRay(click.position), p = ray && scene.globe.pick(ray, scene);
+  if (!p) { moveHint.textContent = "No ground there: click on the terrain."; return; }
+  const c = Cesium.Cartographic.fromCartesian(p), g = scene.globe.getHeight(c);
+  moveHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_CLICK);
+  walkWait = false; moveBusy = true; viewer.canvas.style.cursor = "";
+  moveH = (g === undefined ? c.height : g) + EYE;
+  viewer.camera.flyTo({
+    destination: Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, moveH),
+    orientation: { heading: viewer.camera.heading, pitch: 0, roll: 0 }, duration: 2.5,
+    complete: () => { moveBusy = false; moveText(); }, cancel: () => { moveBusy = false; }
+  });
+  moveText();
+}
+function moveLoop(t) {
+  if (!moveMode) return;
+  const dt = Math.min(0.1, (t - moveLast) / 1000); moveLast = t;
+  if (!moveBusy && !walkWait && moveKeys.size) moveStep(dt);
+  moveRaf = requestAnimationFrame(moveLoop);
+}
+function moveStep(dt) {
+  const cam = viewer.camera, c = cam.positionCartographic, h = cam.heading, p = cam.pitch;
+  const k = (...codes) => (codes.some((x) => moveKeys.has(x)) ? 1 : 0);
+  const fwd = k("KeyW", "ArrowUp") - k("KeyS", "ArrowDown"), side = k("KeyD", "ArrowRight") - k("KeyA", "ArrowLeft");
+  const up = moveMode === "fly" ? k("KeyE") - k("KeyQ") : 0;
+  if (!fwd && !side && !up) return;
+  const mul = +moveSpeed.value * (moveKeys.has("ShiftLeft") || moveKeys.has("ShiftRight") ? 3 : 1);
+  const g = scene.globe.getHeight(c);
+  const speed = moveMode === "walk" ? 1.4 * mul : Math.min(5000, Math.max(20, 0.8 * (c.height - (g === undefined ? 0 : g)))) * mul;
+  const cp = moveMode === "fly" ? Math.cos(p) : 1, sp = moveMode === "fly" ? Math.sin(p) : 0;
+  let e = Math.sin(h) * cp * fwd + Math.cos(h) * side, n = Math.cos(h) * cp * fwd - Math.sin(h) * side, u = sp * fwd + up;
+  const len = Math.hypot(e, n, u); if (len > 1) { e /= len; n /= len; u /= len; }
+  const lat = c.latitude + (n * speed * dt) / EARTH_R, lon = c.longitude + (e * speed * dt) / (EARTH_R * Math.cos(c.latitude));
+  let hh;
+  if (moveMode === "walk") { moveH += ((g === undefined ? moveH : g + EYE) - moveH) * Math.min(1, dt * 10); hh = moveH; }
+  else { hh = c.height + u * speed * dt; if (g !== undefined) hh = Math.max(hh, g + 3); }
+  cam.setView({ destination: Cesium.Cartesian3.fromRadians(lon, lat, hh), orientation: { heading: h, pitch: p, roll: 0 } });
+  scene.requestRender();
+}
+window.addEventListener("keydown", (e) => {
+  if (!moveMode || (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))) return;
+  if (MOVE_CODES.has(e.code)) { moveKeys.add(e.code); e.preventDefault(); }
+});
+window.addEventListener("keyup", (e) => moveKeys.delete(e.code));
+window.addEventListener("blur", () => moveKeys.clear());
+viewer.canvas.addEventListener("pointerdown", (e) => {
+  if (!moveMode || moveBusy || e.button !== 0) return;
+  lookDrag = { x: e.clientX, y: e.clientY }; viewer.canvas.setPointerCapture(e.pointerId);
+});
+viewer.canvas.addEventListener("pointermove", (e) => {
+  if (!lookDrag) return;
+  const dx = e.clientX - lookDrag.x, dy = e.clientY - lookDrag.y; lookDrag.x = e.clientX; lookDrag.y = e.clientY;
+  const cam = viewer.camera;
+  cam.setView({ destination: Cesium.Cartesian3.clone(cam.position),
+    orientation: { heading: cam.heading + dx * 0.0028, pitch: Math.max(-1.52, Math.min(1.52, cam.pitch - dy * 0.0028)), roll: 0 } });
+  scene.requestRender();
+});
+["pointerup", "pointercancel"].forEach((t) => viewer.canvas.addEventListener(t, () => { lookDrag = null; }));
+btnFly.addEventListener("click", () => setMoveMode(moveMode === "fly" ? null : "fly"));
+btnWalk.addEventListener("click", () => setMoveMode(moveMode === "walk" ? null : "walk"));
+moveSpeed.addEventListener("change", () => moveSpeed.blur());     // the arrow keys must move the camera, not the slider
+
+// Help window
+const helpModal = $("helpModal");
+const setHelp = (open) => { helpModal.hidden = !open; };
+$("btnHelp").addEventListener("click", () => setHelp(true));
+$("helpClose").addEventListener("click", () => setHelp(false));
+helpModal.addEventListener("click", (e) => { if (e.target === helpModal) setHelp(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !helpModal.hidden) setHelp(false); });
 
 // Export: render the current view again at a higher resolution and save it as an image
 const expScale = $("expScale"), expSize = $("expSize"), expFormat = $("expFormat"), expAA = $("expAA"), expCredit = $("expCredit");
