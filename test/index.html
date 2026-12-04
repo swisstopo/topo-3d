@@ -333,6 +333,7 @@
       <tr><td>Q / E (flying)</td><td>Down / up</td></tr>
       <tr><td>Mouse, left button drag</td><td>Look around</td></tr>
       <tr><td>Shift</td><td>Faster (flying) or running (walking)</td></tr>
+      <tr><td>Space, or the Engine box</td><td>Engine on / off: you keep moving forward at constant speed, like a real flight. W / S then make you faster / slower.</td></tr>
       <tr><td>Speed slider</td><td>Multiplies the speed. When flying, the speed also grows with the height above the ground.</td></tr>
       <tr><td>Walking</td><td>Click the ground where you want to stand. You then walk at eye height (1.7 m) over the terrain and can walk through buildings.</td></tr>
     </table>
@@ -347,12 +348,13 @@
   </div>
   <div class="tool">
     <button id="toolMove" title="Fly or walk" aria-label="Fly or walk" aria-expanded="false">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>
     </button>
     <div class="tool-pop" id="popMove" hidden>
       <h3><span>Fly or walk</span><button class="pop-x" data-close="popMove" aria-label="Close" title="Close">×</button></h3>
       <button id="btnFly" aria-pressed="false">Fly</button>
       <button id="btnWalk" aria-pressed="false">Walk</button>
+      <label><input type="checkbox" id="chkEngine"> Engine: keep moving forward</label>
       <label>Speed <input type="range" id="moveSpeed" min="0.25" max="4" step="0.25" value="1"></label>
       <p class="hint" id="moveHint">Choose Fly or Walk. Closing this window stops the mode.</p>
     </div>
@@ -666,6 +668,45 @@ const wxInfo = document.getElementById("wxInfo");
 chkWx.addEventListener("change", () => { wxSource.show = chkWx.checked; snowLabels(); scene.requestRender(); });
 
 // Snow depth at stations (MeteoSwiss/SLF, geo.admin.ch layer "Snow depth, 1 day"): measured points only, no interpolation
+// Map symbols: a cloud with the sun behind it (weather stations) and a snowflake (snow stations), drawn once per colour
+const iconCache = new Map();
+function iconCanvas(key, draw) {
+  let c = iconCache.get(key);
+  if (!c) { c = document.createElement("canvas"); c.width = c.height = 48; draw(c.getContext("2d")); iconCache.set(key, c); }
+  return c;
+}
+function outlinedShape(g, parts, fill) {                 // white outline around the union of several parts
+  g.lineJoin = "round"; g.lineWidth = 5; g.strokeStyle = "#fff";
+  parts.forEach((f) => { g.beginPath(); f(g); g.stroke(); });
+  parts.forEach((f) => { g.beginPath(); f(g); g.fillStyle = "#fff"; g.fill(); });
+  parts.forEach((f) => { g.beginPath(); f(g); g.fillStyle = fill; g.fill(); });
+}
+function weatherIcon(css) {
+  return iconCanvas("w" + css, (g) => {
+    g.lineCap = "round";
+    for (const [w, c] of [[5, "#fff"], [2.5, "#f2a900"]]) {                  // sun rays
+      g.lineWidth = w; g.strokeStyle = c;
+      for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4; g.beginPath(); g.moveTo(19 + Math.cos(a) * 10.5, 17 + Math.sin(a) * 10.5); g.lineTo(19 + Math.cos(a) * 14.5, 17 + Math.sin(a) * 14.5); g.stroke(); }
+    }
+    outlinedShape(g, [(g) => g.arc(19, 17, 8, 0, 7)], "#ffc61a");
+    outlinedShape(g, [(g) => g.arc(18, 34, 7, 0, 7), (g) => g.arc(27, 29, 9, 0, 7), (g) => g.arc(36, 35, 6, 0, 7), (g) => g.rect(18, 34, 18, 7)], css);
+  });
+}
+function snowIcon(css) {
+  return iconCanvas("s" + css, (g) => {
+    g.lineCap = "round"; g.lineJoin = "round";
+    for (const [w, c] of [[6, "#fff"], [3, css]]) {
+      g.lineWidth = w; g.strokeStyle = c;
+      for (let i = 0; i < 3; i++) for (const sg of [-1, 1]) {
+        const th = (i * Math.PI) / 3 + (sg < 0 ? Math.PI : 0), dx = Math.cos(th), dy = Math.sin(th);
+        g.beginPath(); g.moveTo(24, 24); g.lineTo(24 + dx * 18, 24 + dy * 18); g.stroke();
+        const bx = 24 + dx * 11, by = 24 + dy * 11;
+        for (const d of [-1.05, 1.05]) { g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + Math.cos(th + d) * 7, by + Math.sin(th + d) * 7); g.stroke(); }
+      }
+    }
+  });
+}
+const snowColor = (v) => (v > 0 ? Cesium.Color.fromHsl(0.58, 0.8, 0.62 - 0.27 * Math.min(1, v / 150)) : Cesium.Color.fromCssColorString("#98a3b0"));
 const SNOW_URL = "https://data.geo.admin.ch/ch.meteoschweiz.messwerte-gesamtschnee-1d/ch.meteoschweiz.messwerte-gesamtschnee-1d_en.json";
 const snowSource = new Cesium.CustomDataSource("snow");
 snowSource.show = false;
@@ -673,7 +714,7 @@ viewer.dataSources.add(snowSource);
 const chkSnow = document.getElementById("chkSnow"), snowInfo = document.getElementById("snowInfo");
 let snowLoadedAt = 0, snowLoading = false;
 // Label above the dot, like the weather stations; one line higher when the temperature labels are shown at the same place
-const snowLabelY = () => (document.getElementById("chkWx").checked ? -40 : -18);
+const snowLabelY = () => (document.getElementById("chkWx").checked ? -50 : -24);
 function snowLabels() {
   snowSource.entities.values.forEach((e) => { if (e.label) e.label.pixelOffset = new Cesium.Cartesian2(0, snowLabelY()); });
   scene.requestRender();
@@ -733,8 +774,8 @@ async function loadSnow() {
       const ent = snowSource.entities.add({
         name: String(p.station_name || p.name || p.label || p.station || f.id || "Station"),
         position: Cesium.Cartesian3.fromDegrees(lon, lat, 30),
-        point: { pixelSize: 9, color: isNaN(v) ? Cesium.Color.GRAY : Cesium.Color.fromHsl(0.58, 0.85, 0.9 - 0.5 * Math.min(1, v / 150)),
-                 outlineColor: Cesium.Color.WHITE, outlineWidth: 2, heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+        billboard: { image: snowIcon((isNaN(v) ? Cesium.Color.GRAY : snowColor(Math.round(v / 10) * 10)).toCssColorString()), scale: 0.8,
+                 heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
                  disableDepthTestDistance: 5000, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 400000) },
         label: isNaN(v) ? undefined : { text: Math.round(v) + " cm", font: "13px sans-serif", showBackground: true,
                  backgroundColor: Cesium.Color.BLACK.withAlpha(0.65), pixelOffset: new Cesium.Cartesian2(0, snowLabelY()),
@@ -823,12 +864,11 @@ async function refreshWeather() {
       const ent = wxSource.entities.add({
         name: st.name + " (" + r[0] + ")",
         position: Cesium.Cartesian3.fromDegrees(st.lon, st.lat, 30),
-        point: { pixelSize: 10, color: isNaN(temp) ? Cesium.Color.GRAY : tempColor(temp),
-                 outlineColor: Cesium.Color.WHITE, outlineWidth: 2,
+        billboard: { image: weatherIcon((isNaN(temp) ? Cesium.Color.GRAY : tempColor(Math.round(temp / 2) * 2)).toCssColorString()), scale: 0.8,
                  heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
                  disableDepthTestDistance: 5000, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 400000) },
         label: isNaN(temp) ? undefined : { text: temp.toFixed(1) + " °C", font: "13px sans-serif", showBackground: true,
-                 backgroundColor: Cesium.Color.BLACK.withAlpha(0.65), pixelOffset: new Cesium.Cartesian2(0, -18),
+                 backgroundColor: Cesium.Color.BLACK.withAlpha(0.65), pixelOffset: new Cesium.Cartesian2(0, -24),
                  heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, disableDepthTestDistance: 5000,
                  distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 150000) }
       });
@@ -1626,24 +1666,29 @@ $("toolHome").addEventListener("click", () => { closePops(null); goHome(); });
 // ---------- Fly and walk modes ----------
 // The camera is moved by our own code: keys move it, dragging the mouse turns it. Cesium's own mouse controls are switched off meanwhile.
 const EYE = 1.7, EARTH_R = 6371000;
-let moveMode = null, moveBusy = false, walkWait = false, moveSavedInputs = true, moveLast = 0, moveRaf = 0, moveH = 0, lookDrag = null;
+let moveMode = null, moveBusy = false, walkWait = false, moveSavedInputs = true, moveLast = 0, moveRaf = 0, lookDrag = null;
+let movePos = null;                     // where we are (lon, lat in radians, height in m): only the keys change it, looking around never does
+const syncPos = () => { const c = viewer.camera.positionCartographic; movePos = { lon: c.longitude, lat: c.latitude, h: c.height }; };
+const posVec = () => Cesium.Cartesian3.fromRadians(movePos.lon, movePos.lat, movePos.h);
 const moveKeys = new Set();
 const MOVE_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"]);
+const chkEngine = $("chkEngine");
 const btnFly = $("btnFly"), btnWalk = $("btnWalk"), moveHint = $("moveHint"), moveSpeed = $("moveSpeed");
 const moveHandler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
 const MOVE_TEXT = {
   none: "Choose Fly or Walk. Closing this window stops the mode.",
-  fly: "W A S D or arrows: move. Q / E: down / up. Drag the mouse: look around. Shift: faster. The speed grows with the height above the ground.",
+  fly: "W A S D or arrows: move. Q / E: down / up. Drag the mouse: look around. Shift: faster. Space or the Engine box: keep flying forward at constant speed (then W / S = faster / slower). The speed grows with the height above the ground.",
   walkWait: "Click the ground where you want to stand.",
-  walk: "W A S D or arrows: walk. Drag the mouse: look around. Shift: run. You follow the terrain and can walk through buildings."
+  walk: "W A S D or arrows: walk. Drag the mouse: look around. Shift: run. Space or the Engine box: keep walking forward. You follow the terrain and can walk through buildings."
 };
 function moveText() { moveHint.textContent = MOVE_TEXT[moveMode === "walk" ? (walkWait ? "walkWait" : "walk") : moveMode || "none"]; }
 function setMoveMode(m) {
   const ssc = scene.screenSpaceCameraController;
   moveHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_CLICK);
   walkWait = false; moveKeys.clear(); lookDrag = null;
+  if (m) syncPos();
   if (m && !moveMode) { moveSavedInputs = ssc.enableInputs; ssc.enableInputs = false; moveLast = performance.now(); moveRaf = requestAnimationFrame(moveLoop); }
-  if (!m && moveMode) { ssc.enableInputs = moveSavedInputs; cancelAnimationFrame(moveRaf); viewer.camera.cancelFlight(); moveBusy = false; viewer.canvas.style.cursor = ""; }
+  if (!m && moveMode) { ssc.enableInputs = moveSavedInputs; cancelAnimationFrame(moveRaf); viewer.camera.cancelFlight(); moveBusy = false; chkEngine.checked = false; viewer.canvas.style.cursor = ""; }
   moveMode = m;
   if (m === "walk") { walkWait = true; viewer.canvas.style.cursor = "crosshair"; moveHandler.setInputAction(onWalkPick, Cesium.ScreenSpaceEventType.LEFT_CLICK); }
   else if (m) viewer.canvas.style.cursor = "";
@@ -1656,61 +1701,84 @@ function onWalkPick(click) {
   const c = Cesium.Cartographic.fromCartesian(p), g = scene.globe.getHeight(c);
   moveHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_CLICK);
   walkWait = false; moveBusy = true; viewer.canvas.style.cursor = "";
-  moveH = (g === undefined ? c.height : g) + EYE;
   viewer.camera.flyTo({
-    destination: Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, moveH),
+    destination: Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, (g === undefined ? c.height : g) + EYE),
     orientation: { heading: viewer.camera.heading, pitch: 0, roll: 0 }, duration: 2.5,
-    complete: () => { moveBusy = false; moveText(); }, cancel: () => { moveBusy = false; }
+    complete: () => { moveBusy = false; syncPos(); moveText(); }, cancel: () => { moveBusy = false; }
   });
   moveText();
 }
 function moveLoop(t) {
   if (!moveMode) return;
   const dt = Math.min(0.1, (t - moveLast) / 1000); moveLast = t;
-  if (!moveBusy && !walkWait && moveKeys.size) moveStep(dt);
+  if (!moveBusy && !walkWait) {
+    if (moveKeys.size || chkEngine.checked) moveStep(dt);
+    else if (moveMode === "walk") walkSettle(dt);
+  }
   moveRaf = requestAnimationFrame(moveLoop);
 }
+const groundAt = () => scene.globe.getHeight(new Cesium.Cartographic(movePos.lon, movePos.lat));
+function applyPos() {                    // new position, same viewing direction
+  const cam = viewer.camera;
+  cam.setView({ destination: posVec(), orientation: { heading: cam.heading, pitch: cam.pitch, roll: 0 } });
+  scene.requestRender();
+}
+function walkSettle(dt) {                // standing still: stay at eye height when finer terrain tiles arrive
+  const g = groundAt();
+  if (g === undefined || Math.abs(g + EYE - movePos.h) < 0.03) return;
+  movePos.h += (g + EYE - movePos.h) * Math.min(1, dt * 10);
+  applyPos();
+}
 function moveStep(dt) {
-  const cam = viewer.camera, c = cam.positionCartographic, h = cam.heading, p = cam.pitch;
+  const cam = viewer.camera, h = cam.heading, p = cam.pitch;
   const k = (...codes) => (codes.some((x) => moveKeys.has(x)) ? 1 : 0);
-  const fwd = k("KeyW", "ArrowUp") - k("KeyS", "ArrowDown"), side = k("KeyD", "ArrowRight") - k("KeyA", "ArrowLeft");
+  const key = k("KeyW", "ArrowUp"), back = k("KeyS", "ArrowDown"), side = k("KeyD", "ArrowRight") - k("KeyA", "ArrowLeft");
+  const fwd = chkEngine.checked ? 1 + key - 0.7 * back : key - back;      // engine on: always forward; W faster, S slower
   const up = moveMode === "fly" ? k("KeyE") - k("KeyQ") : 0;
   if (!fwd && !side && !up) return;
   const mul = +moveSpeed.value * (moveKeys.has("ShiftLeft") || moveKeys.has("ShiftRight") ? 3 : 1);
-  const g = scene.globe.getHeight(c);
-  const speed = moveMode === "walk" ? 1.4 * mul : Math.min(5000, Math.max(20, 0.8 * (c.height - (g === undefined ? 0 : g)))) * mul;
+  const g = groundAt();
+  const speed = moveMode === "walk" ? 1.4 * mul : Math.min(5000, Math.max(20, 0.8 * (movePos.h - (g === undefined ? 0 : g)))) * mul;
   const cp = moveMode === "fly" ? Math.cos(p) : 1, sp = moveMode === "fly" ? Math.sin(p) : 0;
   let e = Math.sin(h) * cp * fwd + Math.cos(h) * side, n = Math.cos(h) * cp * fwd - Math.sin(h) * side, u = sp * fwd + up;
-  const len = Math.hypot(e, n, u); if (len > 1) { e /= len; n /= len; u /= len; }
-  const lat = c.latitude + (n * speed * dt) / EARTH_R, lon = c.longitude + (e * speed * dt) / (EARTH_R * Math.cos(c.latitude));
-  let hh;
-  if (moveMode === "walk") { moveH += ((g === undefined ? moveH : g + EYE) - moveH) * Math.min(1, dt * 10); hh = moveH; }
-  else { hh = c.height + u * speed * dt; if (g !== undefined) hh = Math.max(hh, g + 3); }
-  cam.setView({ destination: Cesium.Cartesian3.fromRadians(lon, lat, hh), orientation: { heading: h, pitch: p, roll: 0 } });
-  scene.requestRender();
+  const len = Math.hypot(e, n, u), lim = Math.max(1, Math.abs(fwd));
+  if (len > lim) { e = (e / len) * lim; n = (n / len) * lim; u = (u / len) * lim; }
+  movePos.lat += (n * speed * dt) / EARTH_R;
+  movePos.lon += (e * speed * dt) / (EARTH_R * Math.cos(movePos.lat));
+  if (moveMode === "walk") movePos.h += ((g === undefined ? movePos.h : g + EYE) - movePos.h) * Math.min(1, dt * 10);
+  else { movePos.h += u * speed * dt; if (g !== undefined) movePos.h = Math.max(movePos.h, g + 3); }
+  applyPos();
 }
 window.addEventListener("keydown", (e) => {
   if (!moveMode || (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))) return;
+  if (e.code === "Space") {                         // start / stop the engine
+    e.preventDefault();
+    if (!e.repeat) { chkEngine.checked = !chkEngine.checked; if (document.activeElement) document.activeElement.blur(); scene.requestRender(); }
+    return;
+  }
   if (MOVE_CODES.has(e.code)) { moveKeys.add(e.code); e.preventDefault(); }
 });
+window.addEventListener("keyup", (e) => { if (moveMode && e.code === "Space") e.preventDefault(); });
 window.addEventListener("keyup", (e) => moveKeys.delete(e.code));
 window.addEventListener("blur", () => moveKeys.clear());
 viewer.canvas.addEventListener("pointerdown", (e) => {
   if (!moveMode || moveBusy || e.button !== 0) return;
+  if (!movePos || Cesium.Cartesian3.distance(posVec(), viewer.camera.position) > 50) syncPos();   // the camera was moved by something else
   lookDrag = { x: e.clientX, y: e.clientY }; viewer.canvas.setPointerCapture(e.pointerId);
 });
 viewer.canvas.addEventListener("pointermove", (e) => {
   if (!lookDrag) return;
   const dx = e.clientX - lookDrag.x, dy = e.clientY - lookDrag.y; lookDrag.x = e.clientX; lookDrag.y = e.clientY;
   const cam = viewer.camera;
-  cam.setView({ destination: Cesium.Cartesian3.clone(cam.position),
+  cam.setView({ destination: posVec(),
     orientation: { heading: cam.heading + dx * 0.0028, pitch: Math.max(-1.52, Math.min(1.52, cam.pitch - dy * 0.0028)), roll: 0 } });
   scene.requestRender();
 });
 ["pointerup", "pointercancel"].forEach((t) => viewer.canvas.addEventListener(t, () => { lookDrag = null; }));
 btnFly.addEventListener("click", () => setMoveMode(moveMode === "fly" ? null : "fly"));
 btnWalk.addEventListener("click", () => setMoveMode(moveMode === "walk" ? null : "walk"));
-moveSpeed.addEventListener("change", () => moveSpeed.blur());     // the arrow keys must move the camera, not the slider
+moveSpeed.addEventListener("change", () => moveSpeed.blur());
+chkEngine.addEventListener("change", () => chkEngine.blur());     // the arrow keys must move the camera, not the slider
 
 // Help window
 const helpModal = $("helpModal");
