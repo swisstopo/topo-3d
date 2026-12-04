@@ -233,7 +233,7 @@
     <label><input type="checkbox" id="chkSun"> Real sun, day and night</label>
     <label><input type="checkbox" id="chkShadows"> Shadows (heavier)</label>
     <button id="btnForecast">Forecast player</button>
-    <p class="hint">Sun and shadows follow the time of the forecast player. Sources: MeteoSwiss (stations); forecast: MeteoSwiss ICON via Open-Meteo.com</p>
+    <p class="hint">Opening the forecast player switches haze, clouds and real sun on while it is open. Sun and shadows follow the time of the forecast player. Sources: MeteoSwiss (stations); forecast: MeteoSwiss ICON via Open-Meteo.com</p>
   </details>
 
   </details>
@@ -399,7 +399,9 @@ const CONFIG = {
   // Rough extent of Switzerland (west, south, east, north in degrees)
   rectangle: [5.013926957923385, 45.35600133779394, 11.477436312994008, 48.27502358353741],
   // Start view (and the home button): the old town of Bern, camera south of it looking north
-  start: { lon: 7.4521, lat: 46.9378, height: 1150, heading: 0, pitch: -30 }
+  start: { lon: 7.4521, lat: 46.9378, height: 1150, heading: 0, pitch: -30 },
+  // Fixed launch light (not the real sun): compass azimuth of the sun (0 = north, 90 = east, 180 = south) and its height above the horizon
+  light: { azimuth: 150, elevation: 30 }
 };
 
 const statusEl = document.getElementById("status");
@@ -818,6 +820,7 @@ const fcTime = document.getElementById("fcTime");
 const fcLbl = document.getElementById("fcLbl");
 const atmoInfo = document.getElementById("atmoInfo");
 const FOG0 = scene.fog.density, LIGHT0 = scene.light.intensity;
+const SUN_LIGHT = scene.light;           // default light: follows the clock (real sun)
 const ATMO_TOL = { fog: FOG0 * 0.01, bright: 0.005, sat: 0.005, light: 0.01, shade: 0.01 };
 const atmo = { fog: FOG0, bright: 0, sat: 0, light: LIGHT0, shade: 1 };   // current (smoothed) values
 let atmoText = "", cloudText = "", cloudError = "";
@@ -908,57 +911,108 @@ function updateAtmosphere(near) {
 }
 chkAtmo.addEventListener("change", fxTick);
 
-// Clouds: soft billboard sprites in three layers, shown according to the forecast cloud cover
-let cseed = 20261124;
-const rand = () => {                                // small seeded random generator: same layout every time
-  cseed = (cseed + 0x6D2B79F5) | 0;
-  let t = Math.imul(cseed ^ (cseed >>> 15), 1 | cseed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
-const puffUrl = makeImage(128, 64, (g) => {
-  for (let i = 0; i < 10; i++) {
-    const cx = 24 + (i / 9) * 80 + (rand() - 0.5) * 10, cy = 34 + (rand() - 0.5) * 14, r = 16 + rand() * 12;
-    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-    gr.addColorStop(0, "rgba(255,255,255,.85)"); gr.addColorStop(1, "rgba(255,255,255,0)");
-    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
-  }
-});
-const LAYERS = [
-  { h: 2200, spread: 700,  n: 20, w: [4500, 9000],   alpha: 0.60, grey: 0.9 },    // low
-  { h: 4800, spread: 900,  n: 14, w: [6500, 11500],  alpha: 0.50, grey: 1 },      // mid
-  { h: 8500, spread: 1200, n: 10, w: [10000, 17000], alpha: 0.35, grey: 1 }       // high
+// Clouds: three translucent cloud sheets (low, mid, high) over Switzerland. Each sheet is a fractal noise texture whose
+// coverage follows the forecast cloud cover of the 35 grid points, so the sky gets an even, natural covering.
+const CL = { w: 512, h: 320, west: 4.5, east: 12.0, south: 45.0, north: 48.8 };
+const CL_LAYERS = [
+  { h: 1600, alpha: 0.85, grey: 0.92, seed: 11, cell: 14, key: "low" },
+  { h: 4500, alpha: 0.70, grey: 1,    seed: 23, cell: 18, key: "mid" },
+  { h: 8000, alpha: 0.45, grey: 1,    seed: 37, cell: 26, key: "high" }
 ];
-let cloudColl = null, puffs = [];
-function buildClouds() {
-  cloudColl = new Cesium.BillboardCollection({ scene });
-  CLOUD_PTS.forEach((pt, ci) => LAYERS.forEach((L, li) => {
-    for (let i = 0; i < L.n; i++) {
-      const w = L.w[0] + rand() * (L.w[1] - L.w[0]);
-      const b = cloudColl.add({
-        image: puffUrl, show: false, sizeInMeters: true, width: w, height: w * 0.5,
-        position: Cesium.Cartesian3.fromDegrees(pt.lon + (rand() - 0.5) * 0.8, pt.lat + (rand() - 0.5) * 0.55, L.h + (rand() - 0.5) * L.spread),
-        translucencyByDistance: new Cesium.NearFarScalar(800, 0, 4000, 1)     // fade out when very close
-      });
-      puffs.push({ b, ci, li, u: rand() });
+let cloudSheets = null;
+function makeNoise(seed, cell) {          // rank-equalised fractal value noise, values 0..1 (uniform distribution)
+  let st = seed * 2654435761 >>> 0;
+  const rnd = () => { st = (Math.imul(st, 1664525) + 1013904223) >>> 0; return st / 4294967296; };
+  const W = CL.w, H = CL.h, out = new Float32Array(W * H);
+  let amp = 1, tot = 0;
+  for (let o = 0; o < 5; o++) {
+    const c = Math.max(2, cell / Math.pow(2, o)), gw = Math.ceil(W / c) + 2, gh = Math.ceil(H / c) + 2;
+    const g = new Float32Array(gw * gh); for (let i = 0; i < g.length; i++) g[i] = rnd();
+    for (let y = 0; y < H; y++) {
+      const fy = y / c, iy = Math.floor(fy), ty = fy - iy, sy = ty * ty * (3 - 2 * ty);
+      for (let x = 0; x < W; x++) {
+        const fx = x / c, ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * (3 - 2 * tx);
+        const a = g[iy * gw + ix], b = g[iy * gw + ix + 1], c2 = g[(iy + 1) * gw + ix], d = g[(iy + 1) * gw + ix + 1];
+        out[y * W + x] += amp * ((a + (b - a) * sx) * (1 - sy) + (c2 + (d - c2) * sx) * sy);
+      }
     }
-  }));
-  scene.primitives.add(cloudColl);
+    tot += amp; amp *= 0.55;
+  }
+  const idx = Array.from(out.keys()).sort((i, j) => out[i] - out[j]);       // rank-equalise: coverage 40% really shows 40%
+  const r = new Float32Array(W * H); idx.forEach((i, rank) => { r[i] = rank / (W * H - 1); });
+  return r;
+}
+const sstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+// grid indices for bilinear interpolation of the 7 x 5 forecast points
+const CL_LONS = [6.0, 6.75, 7.5, 8.25, 9.0, 9.75, 10.5], CL_LATS = [45.9, 46.4, 46.9, 47.4, 47.8];
+function gridPos(v, arr) {
+  if (v <= arr[0]) return [0, 0, 0];
+  if (v >= arr[arr.length - 1]) return [arr.length - 1, arr.length - 1, 0];
+  let i = 0; while (v > arr[i + 1]) i++;
+  return [i, i + 1, (v - arr[i]) / (arr[i + 1] - arr[i])];
+}
+let clCols = null, clRows = null;
+function buildClouds() {
+  clCols = []; clRows = [];
+  for (let x = 0; x < CL.w; x++) clCols.push(gridPos(CL.west + (x + 0.5) / CL.w * (CL.east - CL.west), CL_LONS));
+  for (let y = 0; y < CL.h; y++) clRows.push(gridPos(CL.north - (y + 0.5) / CL.h * (CL.north - CL.south), CL_LATS));
+  cloudSheets = CL_LAYERS.map((L) => {
+    const canvas = document.createElement("canvas"); canvas.width = CL.w; canvas.height = CL.h;
+    const mat = Cesium.Material.fromType("Image", { image: canvas, color: new Cesium.Color(1, 1, 1, 1) });
+    const prim = new Cesium.Primitive({
+      geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.RectangleGeometry({
+        rectangle: Cesium.Rectangle.fromDegrees(CL.west, CL.south, CL.east, CL.north), height: L.h,
+        vertexFormat: Cesium.EllipsoidSurfaceAppearance.VERTEX_FORMAT }) }),
+      appearance: new Cesium.EllipsoidSurfaceAppearance({ aboveGround: true, translucent: true, material: mat }),
+      asynchronous: false, show: false, releaseGeometryInstances: true
+    });
+    scene.primitives.add(prim);
+    return { L, mat, prim, noise: makeNoise(L.seed, L.cell) };
+  });
+}
+function paintSheet(S, k) {
+  const W = CL.w, H = CL.h, e = 0.06, fade = 0.08;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const g = cv.getContext("2d"), img = g.createImageData(W, H), d = img.data;
+  const arr = fc.pts.map((p) => ((p[S.L.key][k] || 0) / 100));
+  const at = (r, c) => arr[r * CL_LONS.length + c];
+  for (let y = 0; y < H; y++) {
+    const [r0, r1, ty] = clRows[y], ey = Math.min(y, H - 1 - y) / (H * fade);
+    for (let x = 0; x < W; x++) {
+      const [c0, c1, tx] = clCols[x];
+      const top = at(r0, c0) * (1 - tx) + at(r0, c1) * tx, bot = at(r1, c0) * (1 - tx) + at(r1, c1) * tx;
+      const cover = top * (1 - ty) + bot * ty;
+      const n = S.noise[y * W + x], thr = (1 + e) - cover * (1 + 2 * e);
+      const edge = sstep(0, 1, Math.min(ey, Math.min(x, W - 1 - x) / (W * fade)));
+      const a = sstep(thr - e, thr + e, n) * S.L.alpha * (0.65 + 0.35 * n) * edge;
+      const i = (y * W + x) * 4; d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = Math.round(a * 255);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  S.mat.uniforms.image = cv;                 // a new canvas object makes Cesium upload the texture again
 }
 function applyClouds() {
   if (!fc) return;
-  if (!cloudColl && chkClouds.checked) buildClouds();
-  if (!cloudColl) return;
+  if (!cloudSheets && chkClouds.checked) buildClouds();
+  if (!cloudSheets) return;
   const k = fcIndex();
-  for (const p of puffs) {
-    const L = LAYERS[p.li], pt = fc.pts[p.ci];
-    const cover = (p.li === 0 ? pt.low : p.li === 1 ? pt.mid : pt.high)[k] || 0;
-    const on = chkClouds.checked && p.u < Math.min(1, (cover / 100) * 1.25);   // slightly boosted: sprites are see-through
-    p.b.show = on;
-    if (on) { const g = L.grey * atmo.shade; p.b.color = new Cesium.Color(g, g, g, L.alpha * (0.6 + 0.4 * cover / 100)); }
+  for (const S of cloudSheets) {
+    S.prim.show = chkClouds.checked;
+    if (chkClouds.checked) { paintSheet(S, k); cloudFade(); }
   }
   scene.requestRender();
 }
+// Sheets fade out when the camera is close to their height (flying through them) and get greyer under overcast skies
+function cloudFade() {
+  if (!cloudSheets) return;
+  const ch = viewer.camera.positionCartographic.height;
+  for (const S of cloudSheets) {
+    const g = S.L.grey * atmo.shade, f = clamp01(Math.abs(ch - S.L.h) / 600);
+    const c = S.mat.uniforms.color;
+    if (!c || c.red !== g || c.alpha !== f) { S.mat.uniforms.color = new Cesium.Color(g, g, g, f); }
+  }
+}
+scene.preUpdate.addEventListener(() => { if (cloudSheets && chkClouds.checked) cloudFade(); });
 chkClouds.addEventListener("change", () => { if (chkClouds.checked) ensureForecast(); applyClouds(); renderAtmoInfo(); });
 
 async function refreshClouds() {
@@ -1007,15 +1061,28 @@ viewer.shadowMap.darkness = 0.5;
 const REF_TIME = Cesium.JulianDate.fromIso8601("2025-09-21T10:30:00Z");
 viewer.clock.shouldAnimate = false;
 viewer.clock.currentTime = REF_TIME;
+// Launch light: a fixed sun from the south-east, fairly low, so that roofs, facades and slopes get a clear contrast.
+// It does not depend on the clock. The real sun (default light, driven by the clock) is only used when switched on.
+const LIGHT_FIXED = (() => {
+  const az = Cesium.Math.toRadians(CONFIG.light.azimuth), el = Cesium.Math.toRadians(CONFIG.light.elevation);
+  const enu = new Cesium.Cartesian3(Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el));   // towards the sun
+  const m = Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(CONFIG.start.lon, CONFIG.start.lat, 0));
+  const ecef = Cesium.Matrix4.multiplyByPointAsVector(m, enu, new Cesium.Cartesian3());
+  return new Cesium.DirectionalLight({ direction: Cesium.Cartesian3.negate(Cesium.Cartesian3.normalize(ecef, ecef), ecef), intensity: LIGHT0 });
+})();
 function sunUpdate() {
-  scene.globe.enableLighting = chkSun.checked;
+  const real = chkSun.checked || chkShadows.checked;
+  scene.light = real ? SUN_LIGHT : LIGHT_FIXED;
+  scene.light.intensity = atmo.light;
+  scene.globe.enableLighting = true;                       // terrain is shaded by the light as well (fixed or real)
   viewer.shadows = chkShadows.checked;
   viewer.terrainShadows = chkShadows.checked ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.RECEIVE_ONLY;
-  viewer.clock.currentTime = chkSun.checked || chkShadows.checked ? Cesium.JulianDate.fromDate(new Date(Date.now() + fcOffset * 3600e3)) : REF_TIME;
+  viewer.clock.currentTime = real ? Cesium.JulianDate.fromDate(new Date(Date.now() + fcOffset * 3600e3)) : REF_TIME;
   scene.requestRender();
 }
 chkSun.addEventListener("change", sunUpdate);
 chkShadows.addEventListener("change", sunUpdate);
+sunUpdate();
 
 // Time slider: 0 = live, 1..48 = hours ahead (model forecast)
 function fcLabel() {
@@ -1041,15 +1108,25 @@ function fcStart() {
   fcStop(); fcPlay.innerHTML = "&#10074;&#10074;"; fcPlay.title = "Pause";
   fcTimer = setInterval(() => setOffset(fcOffset >= +fcTime.max ? 0 : fcOffset + 1), +fcSpeed.value);
 }
+// Opening the player switches haze, clouds and real sun on (shadows never); closing switches off only what it switched on
+const AUTO_IDS = ["chkAtmo", "chkClouds", "chkSun"], autoOn = {};
+let autoSetting = false;
+AUTO_IDS.forEach((id) => document.getElementById(id).addEventListener("change", () => { if (!autoSetting) autoOn[id] = false; }));
+function autoSet(id, on) {
+  const el = document.getElementById(id);
+  autoSetting = true; el.checked = on; el.dispatchEvent(new Event("change")); autoSetting = false;
+}
 function openForecastPlayer() {
   closeProfile();                                       // one docked window at a time
   ensureForecast();
+  AUTO_IDS.forEach((id) => { if (!document.getElementById(id).checked) { autoSet(id, true); autoOn[id] = true; } else autoOn[id] = false; });
   fcPanel.hidden = false; toolForecast.classList.add("on"); toolForecast.setAttribute("aria-expanded", "true");
   setProfH();
 }
 function closeForecastPlayer() {
   if (fcPanel.hidden) return;
   fcStop(); setOffset(0);                               // closing returns to the live view
+  AUTO_IDS.forEach((id) => { if (autoOn[id]) autoSet(id, false); autoOn[id] = false; });
   fcPanel.hidden = true; toolForecast.classList.remove("on"); toolForecast.setAttribute("aria-expanded", "false");
   setProfH();
 }
@@ -1375,7 +1452,7 @@ function exportView() {
     const W = out.width, H = out.height, bar = Math.max(22, Math.round(H * 0.032));
     const parts = ["©swisstopo", "Abgeleitete Modelle", "Modèles dérivés (TGMM)"];
     if (chkWx.checked && fcOffset === 0) parts.push("Weather: MeteoSwiss");
-    if (chkClouds.checked && cloudColl) parts.push("Clouds: MeteoSwiss ICON via Open-Meteo");
+    if (chkClouds.checked && cloudSheets) parts.push("Clouds: MeteoSwiss ICON via Open-Meteo");
     const when = new Date().toLocaleString() + (fcOffset > 0 ? " · forecast for " + new Date(Date.now() + fcOffset * 3600e3).toLocaleString() : "");
     ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, H - bar, W, bar);
     ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.font = Math.round(bar * 0.55) + "px system-ui, Arial, sans-serif";
