@@ -400,8 +400,8 @@ const CONFIG = {
   rectangle: [5.013926957923385, 45.35600133779394, 11.477436312994008, 48.27502358353741],
   // Start view (and the home button): the old town of Bern, camera south of it looking north
   start: { lon: 7.4521, lat: 46.9378, height: 1150, heading: 0, pitch: -30 },
-  // Fixed launch light (not the real sun): compass azimuth of the sun (0 = north, 90 = east, 180 = south) and its height above the horizon
-  light: { azimuth: 235, elevation: 38 }
+  // Fixed launch light (not the real sun): compass azimuth of the sun (0 = north, 90 = east, 180 = south) and its height above the horizon; gain = brightness factor of the fixed light
+  light: { azimuth: 205, elevation: 40, gain: 1.25 }
 };
 
 const statusEl = document.getElementById("status");
@@ -820,6 +820,7 @@ const fcTime = document.getElementById("fcTime");
 const fcLbl = document.getElementById("fcLbl");
 const atmoInfo = document.getElementById("atmoInfo");
 const FOG0 = scene.fog.density, LIGHT0 = scene.light.intensity;
+const lightGain = () => (scene.light instanceof Cesium.DirectionalLight ? CONFIG.light.gain : 1);
 const SUN_LIGHT = scene.light;           // default light: follows the clock (real sun)
 const ATMO_TOL = { fog: FOG0 * 0.01, bright: 0.005, sat: 0.005, light: 0.01, shade: 0.01 };
 const atmo = { fog: FOG0, bright: 0, sat: 0, light: LIGHT0, shade: 1 };   // current (smoothed) values
@@ -895,7 +896,7 @@ function updateAtmosphere(near) {
     scene.fog.density = atmo.fog;
     scene.skyAtmosphere.brightnessShift = atmo.bright; scene.skyAtmosphere.saturationShift = atmo.sat;
     scene.globe.atmosphereBrightnessShift = atmo.bright; scene.globe.atmosphereSaturationShift = atmo.sat;
-    scene.light.intensity = atmo.light;
+    scene.light.intensity = atmo.light * lightGain();
     if (shadeChanged) applyClouds(); else scene.requestRender();
   }
   // cloud cover of the nearest forecast point, for the info text
@@ -915,9 +916,9 @@ chkAtmo.addEventListener("change", fxTick);
 // coverage follows the forecast cloud cover of the 35 grid points, so the sky gets an even, natural covering.
 const CL = { w: 512, h: 320, west: 4.5, east: 12.0, south: 45.0, north: 48.8 };
 const CL_LAYERS = [
-  { h: 1600, alpha: 0.85, grey: 0.92, seed: 11, cell: 14, key: "low" },
-  { h: 4500, alpha: 0.70, grey: 1,    seed: 23, cell: 18, key: "mid" },
-  { h: 8000, alpha: 0.45, grey: 1,    seed: 37, cell: 26, key: "high" }
+  { h: 1600, alpha: 0.85, grey: 0.92, seed: 11, cell: 14, key: "low", offs: [-300, 0, 300], sub: 0.55 },   // three thin sheets: soft contact with mountain slopes
+  { h: 4500, alpha: 0.70, grey: 1,    seed: 23, cell: 18, key: "mid",  offs: [0], sub: 1 },
+  { h: 8000, alpha: 0.45, grey: 1,    seed: 37, cell: 26, key: "high", offs: [0], sub: 1 }
 ];
 let cloudSheets = null;
 function makeNoise(seed, cell) {          // rank-equalised fractal value noise, values 0..1 (uniform distribution)
@@ -958,20 +959,23 @@ function buildClouds() {
   for (let y = 0; y < CL.h; y++) clRows.push(gridPos(CL.north - (y + 0.5) / CL.h * (CL.north - CL.south), CL_LATS));
   cloudSheets = CL_LAYERS.map((L) => {
     const canvas = document.createElement("canvas"); canvas.width = CL.w; canvas.height = CL.h;
-    const mat = Cesium.Material.fromType("Image", { image: canvas, color: new Cesium.Color(1, 1, 1, 1) });
-    const prim = new Cesium.Primitive({
-      geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.RectangleGeometry({
-        rectangle: Cesium.Rectangle.fromDegrees(CL.west, CL.south, CL.east, CL.north), height: L.h,
-        vertexFormat: Cesium.EllipsoidSurfaceAppearance.VERTEX_FORMAT }) }),
-      appearance: new Cesium.EllipsoidSurfaceAppearance({ aboveGround: true, translucent: true, material: mat }),
-      asynchronous: false, show: false, releaseGeometryInstances: true
+    const subs = L.offs.map((off) => {
+      const mat = Cesium.Material.fromType("Image", { image: canvas, color: new Cesium.Color(1, 1, 1, 1) });
+      const prim = new Cesium.Primitive({
+        geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.RectangleGeometry({
+          rectangle: Cesium.Rectangle.fromDegrees(CL.west, CL.south, CL.east, CL.north), height: L.h + off,
+          vertexFormat: Cesium.EllipsoidSurfaceAppearance.VERTEX_FORMAT }) }),
+        appearance: new Cesium.EllipsoidSurfaceAppearance({ aboveGround: true, translucent: true, material: mat }),
+        asynchronous: false, show: false, releaseGeometryInstances: true
+      });
+      scene.primitives.add(prim);
+      return { h: L.h + off, mat, prim };
     });
-    scene.primitives.add(prim);
-    return { L, mat, prim, noise: makeNoise(L.seed, L.cell) };
+    return { L, subs, noise: makeNoise(L.seed, L.cell) };
   });
 }
 function paintSheet(S, k) {
-  const W = CL.w, H = CL.h, e = 0.06, fade = 0.08;
+  const W = CL.w, H = CL.h, e = 0.11, fade = 0.08;
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const g = cv.getContext("2d"), img = g.createImageData(W, H), d = img.data;
   const arr = fc.pts.map((p) => ((p[S.L.key][k] || 0) / 100));
@@ -989,7 +993,7 @@ function paintSheet(S, k) {
     }
   }
   g.putImageData(img, 0, 0);
-  S.mat.uniforms.image = cv;                 // a new canvas object makes Cesium upload the texture again
+  S.subs.forEach((u) => { u.mat.uniforms.image = cv; });   // a new canvas object makes Cesium upload the texture again
 }
 function applyClouds() {
   if (!fc) return;
@@ -997,7 +1001,7 @@ function applyClouds() {
   if (!cloudSheets) return;
   const k = fcIndex();
   for (const S of cloudSheets) {
-    S.prim.show = chkClouds.checked;
+    S.subs.forEach((u) => { u.prim.show = chkClouds.checked; });
     if (chkClouds.checked) { paintSheet(S, k); cloudFade(); }
   }
   scene.requestRender();
@@ -1007,9 +1011,11 @@ function cloudFade() {
   if (!cloudSheets) return;
   const ch = viewer.camera.positionCartographic.height;
   for (const S of cloudSheets) {
-    const g = S.L.grey * atmo.shade, f = clamp01(Math.abs(ch - S.L.h) / 600);
-    const c = S.mat.uniforms.color;
-    if (!c || c.red !== g || c.alpha !== f) { S.mat.uniforms.color = new Cesium.Color(g, g, g, f); }
+    const g = S.L.grey * atmo.shade;
+    for (const u of S.subs) {
+      const f = clamp01(Math.abs(ch - u.h) / 600) * S.L.sub, c = u.mat.uniforms.color;
+      if (!c || c.red !== g || c.alpha !== f) u.mat.uniforms.color = new Cesium.Color(g, g, g, f);
+    }
   }
 }
 scene.preUpdate.addEventListener(() => { if (cloudSheets && chkClouds.checked) cloudFade(); });
@@ -1073,7 +1079,7 @@ const LIGHT_FIXED = (() => {
 function sunUpdate() {
   const real = chkSun.checked || chkShadows.checked;
   scene.light = real ? SUN_LIGHT : LIGHT_FIXED;
-  scene.light.intensity = atmo.light;
+  scene.light.intensity = atmo.light * lightGain();
   scene.globe.enableLighting = true;                       // terrain is shaded by the light as well (fixed or real)
   viewer.shadows = chkShadows.checked;
   viewer.terrainShadows = chkShadows.checked ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.RECEIVE_ONLY;
