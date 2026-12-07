@@ -237,6 +237,8 @@
     <label><input type="checkbox" id="chkVegetation"> Vegetation</label>
     <label><input type="checkbox" id="chkNames" checked> Place names (swissNAMES3D)</label>
     <label><input type="checkbox" id="chkHiking"> Hiking trails, 2D (swissTLM3D)</label>
+    <label>Quality <select id="qualSel"><option value="auto">Automatic</option><option value="high">Full quality</option></select></label>
+    <p class="hint" id="qualInfo" hidden></p>
   </details>
 
   <details class="cat">
@@ -542,7 +544,7 @@ document.querySelectorAll('input[name="basemap"]').forEach((r) =>
 );
 
 // ---------- Rendering settings: Cesium's own defaults ----------
-const cfg = { globeSSE: 2, bldSSE: 16, vegSSE: 16, cacheMB: 1024, res: 1, tiles: 100, fxaa: false, dyn: false };
+const cfg = { globeSSE: 2, bldSSE: 16, vegSSE: 24, cacheMB: 1024, res: 1, tiles: 100, fxaa: false, dyn: false };
 
 // Allow more parallel requests to the swisstopo 3D server (assumes HTTP/2)
 Cesium.RequestScheduler.requestsByServer["3d.geo.admin.ch:443"] = 18;
@@ -586,6 +588,45 @@ chkBridges.addEventListener("change", updateVisibility);
 chkNames.addEventListener("change", updateVisibility);
 viewer.camera.percentageChanged = 0.05;
 viewer.camera.changed.addEventListener(updateVisibility);
+
+// ---------- Automatic quality ----------
+// While the view is being moved, the frame rate is measured. If it stays low for 5 seconds, the level of detail is lowered by one step
+// (never below the last step, never raised again by itself). "Full quality" in the left panel switches this off and restores the full detail.
+const QUALITY = [
+  { globeSSE: 2, bldSSE: 16, vegSSE: 24, dyn: false },      // 0: full quality (the default)
+  { globeSSE: 3, bldSSE: 24, vegSSE: 32, dyn: false },
+  { globeSSE: 4, bldSSE: 32, vegSSE: 48, dyn: true },
+  { globeSSE: 5, bldSSE: 40, vegSSE: 64, dyn: true }        // 3: lowest level
+];
+const Q = { level: 0, auto: true, win: 0, frames: 0, last: 0, hold: 0, MIN_FPS: 20, WINDOW_MS: 5000, WARMUP_MS: 10000, COOLDOWN_MS: 8000 };
+const qualSel = document.getElementById("qualSel"), qualInfo = document.getElementById("qualInfo");
+function setQuality(level, fps) {
+  Q.level = level;
+  Object.assign(cfg, QUALITY[level]);
+  applySettings();
+  if (level === 0) qualInfo.hidden = true;
+  else {
+    qualInfo.hidden = false;
+    qualInfo.textContent = "Detail lowered to level " + level + " of " + (QUALITY.length - 1) + " to keep the view smooth" + (fps ? " (" + Math.round(fps) + " frames/s)" : "") + ". Choose Full quality to restore it.";
+  }
+  console.info("[quality] level", level, fps ? "at " + fps.toFixed(1) + " fps" : "");
+}
+qualSel.addEventListener("change", () => {
+  Q.auto = qualSel.value === "auto"; Q.win = Q.frames = 0; Q.hold = performance.now() + Q.COOLDOWN_MS;
+  if (!Q.auto && Q.level !== 0) setQuality(0);
+  qualSel.blur();
+});
+scene.postRender.addEventListener(() => {
+  const now = performance.now(), dt = now - Q.last; Q.last = now;
+  if (!Q.auto || Q.level >= QUALITY.length - 1 || now < Q.WARMUP_MS || now < Q.hold) { Q.win = Q.frames = 0; return; }
+  if (dt > 400) { Q.win = Q.frames = 0; return; }          // a pause between renders (nothing was moving) or a hidden tab: start again
+  Q.win += dt; Q.frames++;
+  if (Q.win >= Q.WINDOW_MS) {
+    const fps = (Q.frames * 1000) / Q.win;
+    Q.win = Q.frames = 0;
+    if (fps < Q.MIN_FPS) { setQuality(Q.level + 1, fps); Q.hold = now + Q.COOLDOWN_MS; }
+  }
+});
 
 applySettings();
 
