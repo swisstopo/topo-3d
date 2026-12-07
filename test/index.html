@@ -544,7 +544,7 @@ document.querySelectorAll('input[name="basemap"]').forEach((r) =>
 );
 
 // ---------- Rendering settings: Cesium's own defaults ----------
-const cfg = { globeSSE: 2, bldSSE: 16, vegSSE: 24, cacheMB: 1024, res: 1, tiles: 100, fxaa: false, dyn: false };
+const cfg = { globeSSE: 2, bldSSE: 16, vegSSE: 24, cacheMB: 1024, res: 1, tiles: 100, fxaa: false, dyn: false, skip: false };
 
 // Allow more parallel requests to the swisstopo 3D server (assumes HTTP/2)
 Cesium.RequestScheduler.requestsByServer["3d.geo.admin.ch:443"] = 18;
@@ -565,6 +565,7 @@ function tuneTileset(key, ts) {
   ts.cacheBytes = (cfg.cacheMB * 1048576) / 2;          // budget shared by two tilesets
   ts.maximumCacheOverflowBytes = ts.cacheBytes;
   ts.dynamicScreenSpaceError = cfg.dyn;                 // coarser tiles near the horizon
+  ts.skipLevelOfDetail = cfg.skip;                      // show a coarser tile while the finer one is still loading
 }
 function updateVisibility() {
   if (tilesets.buildings) tilesets.buildings.show = chkBuildings.checked;
@@ -592,17 +593,18 @@ viewer.camera.changed.addEventListener(updateVisibility);
 // ---------- Automatic quality ----------
 // While the view is being moved, the frame rate is measured. If it stays low for 5 seconds, the level of detail is lowered by one step
 // (never below the last step, never raised again by itself). "Full quality" in the left panel switches this off and restores the full detail.
-const QUALITY = [
-  { globeSSE: 2, bldSSE: 16, vegSSE: 24, dyn: false },      // 0: full quality (the default)
-  { globeSSE: 3, bldSSE: 24, vegSSE: 32, dyn: false },
-  { globeSSE: 4, bldSSE: 32, vegSSE: 48, dyn: true },
-  { globeSSE: 5, bldSSE: 40, vegSSE: 64, dyn: true }        // 3: lowest level
+const QUALITY = [         // res = render resolution, skip = show coarser buildings while finer ones load, req = parallel requests to the swisstopo 3D server
+  { globeSSE: 2, bldSSE: 16, vegSSE: 24, dyn: false, res: 1,    skip: false, req: 18 },      // 0: full quality (the default)
+  { globeSSE: 3, bldSSE: 24, vegSSE: 32, dyn: false, res: 0.9,  skip: true,  req: 24 },
+  { globeSSE: 4, bldSSE: 32, vegSSE: 48, dyn: true,  res: 0.75, skip: true,  req: 32 },
+  { globeSSE: 5, bldSSE: 40, vegSSE: 64, dyn: true,  res: 0.65, skip: true,  req: 32 }       // 3: lowest level
 ];
 const Q = { level: 0, auto: true, win: 0, frames: 0, last: 0, hold: 0, MIN_FPS: 20, WINDOW_MS: 5000, WARMUP_MS: 10000, COOLDOWN_MS: 8000 };
 const qualSel = document.getElementById("qualSel"), qualInfo = document.getElementById("qualInfo");
 function setQuality(level, fps) {
   Q.level = level;
   Object.assign(cfg, QUALITY[level]);
+  Cesium.RequestScheduler.requestsByServer["3d.geo.admin.ch:443"] = QUALITY[level].req;
   applySettings();
   if (level === 0) qualInfo.hidden = true;
   else {
