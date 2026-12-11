@@ -1287,7 +1287,6 @@ document.querySelectorAll(".lang a").forEach((a) => a.addEventListener("click", 
 
 // Fog simulation (a toy, not data): a soft fog sheet at a chosen altitude; the terrain sticks out above it
 const chkFog = document.getElementById("chkFog"), fogH = document.getElementById("fogH"), fogVal = document.getElementById("fogVal");
-const GEOID_N = 49;      // geoid height in Switzerland (ellipsoidal height minus height above sea level), about 47 to 52 m depending on the place
 const FOGR = { west: 4.9, east: 11.6, south: 45.25, north: 48.4 };
 let fogCanvas = null, fogSheets = [], fogPending = false;
 function fogTexture() {
@@ -1314,7 +1313,7 @@ function buildFog() {
   fogSheets.forEach((s) => scene.primitives.remove(s.prim)); fogSheets = [];
   if (chkFog.checked) {
     if (!fogCanvas) fogCanvas = fogTexture();
-    const h = +fogH.value + GEOID_N;                       // the viewer works in ellipsoidal heights; the slider is in metres above sea level
+    const h = +fogH.value;                                 // swisstopo terrain and 3D tiles use LHN95 heights as they are (Bern, Bundesplatz: 542.8 m), so the slider is in metres above sea level
     [[-120, 0.5], [0, 0.85]].forEach(([off, sub]) => {       // two thin sheets: the lower one softens where fog meets the slopes
       const mat = Cesium.Material.fromType("Image", { image: fogCanvas, color: new Cesium.Color(1, 1, 1, sub) });
       const prim = new Cesium.Primitive({
@@ -2534,7 +2533,7 @@ async function x3Reframe(cE, cN) {
     if (isFinite(E) && isFinite(N)) {
       const [pE, pN] = x3Conv.toLv95.forward([lon, lat]);
       out.dE = E - pE; out.dN = N - pN; out.refined = true;
-      if (isFinite(H) && Math.abs(H - h0) > 5) { out.dH = H - h0; out.heightsLn02 = true; }   // the geoid is about 50 m in Switzerland
+      out.heightsLn02 = true;     // the viewer's heights are already LN02/LHN95 (swisstopo uses them as they are, no geoid): no height conversion
     }
   } catch (e) { console.error(e); }
   return out;
@@ -3347,7 +3346,7 @@ async function exportTerrain3D() {
       (veg ? "Vegetation: in model.glb the trees are ONE tree model (node \"vegetation\", mesh \"tree\") repeated with the EXT_mesh_gpu_instancing extension; replace that mesh to change the tree model. Trees stand upright at their position with their scale; their turning about the vertical axis is not kept. With the option 'write every tree in full', model.glb contains every tree as ordinary geometry instead. In OBJ every tree is written out in full (layer vegetation) and keeps the tree texture.\r\n" : "") + "Buildings and bridges are exported as coloured surfaces (no textures). Whole buildings are kept when their centre lies inside the area.",
       "Coordinates: " + (o.abs ? "absolute LV95" : "local origin at the area centre, E " + f1(cE) + ", N " + f1(cN) + " (heights are not shifted)"),
       "Horizontal position: swisstopo approximate formulas (about 1 m)" + (corr.refined ? ", corrected at the area centre with swisstopo REFRAME (dE " + corr.dE.toFixed(2) + " m, dN " + corr.dN.toFixed(2) + " m)" : " (REFRAME was not reachable: accuracy about 1 m)"),
-      "Heights: " + (corr.heightsLn02 ? "LN02, converted from ellipsoidal heights with the geoid offset at the area centre (" + corr.dH.toFixed(2) + " m)" : "ellipsoidal (WGS84), as in the viewer: the conversion to LN02 was not available"),
+      "Heights: LN02/LHN95 (metres above sea level), taken unchanged from the swisstopo terrain and 3D tiles of the viewer",
       "Files: model.glb (glTF), terrain.obj / buildings.obj / bridges.obj (one OBJ per content), model.obj (everything in one OBJ), as chosen",
       "OBJ axes: " + (o.yUp ? "Y up (x = east, y = height, z = -north)" : "Z up (x = east, y = north, z = height)"),
       "glTF axes: Y up (x = east, y = height, z = -north)" + (o.abs ? "; the node translation holds the LV95 origin, the meshes themselves are relative to the area centre" : ""),
