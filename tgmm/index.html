@@ -1373,6 +1373,7 @@ function buildClouds() {
       const prim = new Cesium.Primitive({
         geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.RectangleGeometry({
           rectangle: Cesium.Rectangle.fromDegrees(CL.west, CL.south, CL.east, CL.north), height: L.h + off,
+          granularity: Cesium.Math.toRadians(0.1),
           vertexFormat: Cesium.EllipsoidSurfaceAppearance.VERTEX_FORMAT }) }),
         appearance: new Cesium.EllipsoidSurfaceAppearance({ aboveGround: true, translucent: true, material: mat }),
         asynchronous: false, show: false, releaseGeometryInstances: true
@@ -1465,6 +1466,7 @@ function buildFog() {
       const prim = new Cesium.Primitive({
         geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.RectangleGeometry({
           rectangle: Cesium.Rectangle.fromDegrees(FOGR.west, FOGR.south, FOGR.east, FOGR.north), height: h + off,
+          granularity: Cesium.Math.toRadians(0.05),
           vertexFormat: Cesium.EllipsoidSurfaceAppearance.VERTEX_FORMAT }) }),
         appearance: new Cesium.EllipsoidSurfaceAppearance({ aboveGround: true, translucent: true, material: mat }),
         asynchronous: false, releaseGeometryInstances: true
